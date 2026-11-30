@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	backupApply "github.com/cloudogu/k8s-backup-lib/applyconfiguration/api/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	k8sv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
@@ -30,7 +32,9 @@ func ensureRestoreMetadata(ctx context.Context, k8sClient k8sClient, restore *k8
 		return false, nil
 	}
 
-	if err := k8sClient.Update(ctx, restore); err != nil {
+	restoreApplyConfiguration := backupApply.Restore(restore.Name, restore.Namespace).WithLabels(restoreLabels()).WithFinalizers(k8sv1.RestoreFinalizer)
+	err := k8sClient.Apply(ctx, restoreApplyConfiguration, client.FieldOwner("k8s-backup-operator"))
+	if err != nil {
 		return false, fmt.Errorf("failed to write finalizer %s and labels %v of restore: %w", k8sv1.RestoreFinalizer, restoreLabels(), err)
 	}
 

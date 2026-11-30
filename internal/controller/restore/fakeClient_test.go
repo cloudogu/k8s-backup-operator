@@ -3,8 +3,9 @@ package restore
 import (
 	"context"
 	"errors"
-	"github.com/cloudogu/k8s-backup-operator/internal/leases"
 	"testing"
+
+	"github.com/cloudogu/k8s-backup-operator/internal/leases"
 
 	"github.com/stretchr/testify/require"
 	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
@@ -221,11 +222,11 @@ func conflictOnFirstStatusUpdate(t *testing.T, concurrent metav1.Condition) inte
 	}
 }
 
-// failingUpdate makes every update of the whole object fail with the given error, for the metadata
-// paths. Status writes are left working, so a test can fail a finalizer or label write in isolation.
-func failingUpdate(err error) interceptor.Funcs {
+// failingUpdate makes every apply of the whole object fail with the given error, for the metadata
+// paths.
+func failingApply(err error) interceptor.Funcs {
 	return interceptor.Funcs{
-		Update: func(_ context.Context, _ client.WithWatch, _ client.Object, _ ...client.UpdateOption) error {
+		Apply: func(ctx context.Context, client client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
 			return err
 		},
 	}

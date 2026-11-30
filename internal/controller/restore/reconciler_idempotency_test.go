@@ -3,6 +3,7 @@ package restore
 import (
 	"testing"
 
+	v1 "github.com/cloudogu/k8s-backup-lib/applyconfiguration/api/v1"
 	"github.com/cloudogu/k8s-backup-operator/internal/conditions"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
@@ -154,9 +155,11 @@ func TestTheWorkflowRunsToSuccessOneStagePerReconciliationWithoutBlocking(t *tes
 	}
 	require.Equal(t, ctrl.Result{}, finishing[5], "the finished workflow must not be requeued")
 
+	expectedApplyConfiguration := v1.Restore(restore.Name, restore.Namespace).WithLabels(restoreLabels()).WithFinalizers(backupv1.RestoreFinalizer)
+
 	require.Equal(t, []recordedClientAction{
 		statusUpdateOf(restore),                       // the initialized conditions
-		updateOf(restore),                             // the finalizer and the labels
+		restoreApplyOf(*expectedApplyConfiguration),   // the finalizer and the labels
 		statusUpdateOf(restore),                       // Prepared
 		createOf(ownedChild(restore, testLegacyUnit)), // the provider restore, started and not awaited
 		statusUpdateOf(restore),                       // ProviderRestoreSuccessful=Unknown, pending
