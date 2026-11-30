@@ -37,7 +37,7 @@ type maintenanceModeSwitch interface {
 type cleanupManager interface {
 	// Cleanup deletes all resources that need to be deleted before restoring the backup.
 	// Ignored or excluded dogus and components are kept.
-	Cleanup(ctx context.Context, restoreState state.RestoreState, spec backupv1.RestoreSpec) error
+	Cleanup(ctx context.Context, restoreState state.RestoreState, spec backupv1.RestoreSpec) (done bool, err error)
 }
 
 type scaleManager interface {

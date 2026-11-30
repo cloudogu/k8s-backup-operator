@@ -2605,20 +2605,29 @@ func (_m *mockCleanupManager) EXPECT() *mockCleanupManager_Expecter {
 }
 
 // Cleanup provides a mock function for the type mockCleanupManager
-func (_mock *mockCleanupManager) Cleanup(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec) error {
+func (_mock *mockCleanupManager) Cleanup(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec) (bool, error) {
 	ret := _mock.Called(ctx, restoreState, spec)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Cleanup")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, state.RestoreState, v1.RestoreSpec) error); ok {
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.RestoreState, v1.RestoreSpec) (bool, error)); ok {
+		return returnFunc(ctx, restoreState, spec)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.RestoreState, v1.RestoreSpec) bool); ok {
 		r0 = returnFunc(ctx, restoreState, spec)
 	} else {
-		r0 = ret.Error(0)
+		r0 = ret.Get(0).(bool)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(1).(func(context.Context, state.RestoreState, v1.RestoreSpec) error); ok {
+		r1 = returnFunc(ctx, restoreState, spec)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
 // mockCleanupManager_Cleanup_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Cleanup'
@@ -2657,12 +2666,12 @@ func (_c *mockCleanupManager_Cleanup_Call) Run(run func(ctx context.Context, res
 	return _c
 }
 
-func (_c *mockCleanupManager_Cleanup_Call) Return(err error) *mockCleanupManager_Cleanup_Call {
-	_c.Call.Return(err)
+func (_c *mockCleanupManager_Cleanup_Call) Return(done bool, err error) *mockCleanupManager_Cleanup_Call {
+	_c.Call.Return(done, err)
 	return _c
 }
 
-func (_c *mockCleanupManager_Cleanup_Call) RunAndReturn(run func(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec) error) *mockCleanupManager_Cleanup_Call {
+func (_c *mockCleanupManager_Cleanup_Call) RunAndReturn(run func(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec) (bool, error)) *mockCleanupManager_Cleanup_Call {
 	_c.Call.Return(run)
 	return _c
 }

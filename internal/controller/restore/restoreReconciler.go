@@ -380,6 +380,12 @@ func (r *restoreReconciler) ensurePreparation(ctx context.Context, restore *k8sv
 	}
 	logging.Info(ctx, "collected restore state")
 
+	var cleanupDone bool
+	if cleanupDone, err = r.cleanup.Cleanup(ctx, restoreState, restore.Spec); err != nil {
+		r.recorder.Eventf(restore, nil, corev1.EventTypeWarning, ReasonCleanupFailed, actionPrepareRestore, "Cleanup before restore failed")
+		return r.reportFailedPreparation(ctx, restore, fmt.Errorf("failed to cleanup before restore: %w", err))
+	}
+
 	_, restoredDogus := restoreState.RestoredDogus(restore.Spec)
 	restoredComponents := restoreState.RestoredComponents(restore.Spec)
 	if err := r.scaleManager.ScaleDown(ctx, restoredDogus, restoredComponents); err != nil {
@@ -387,12 +393,12 @@ func (r *restoreReconciler) ensurePreparation(ctx context.Context, restore *k8sv
 	}
 	logging.Info(ctx, "scaled down the workloads")
 
-	if err := r.cleanup.Cleanup(ctx, restoreState, restore.Spec); err != nil {
-		r.recorder.Eventf(restore, nil, corev1.EventTypeWarning, ReasonCleanupFailed, actionPrepareRestore, "Cleanup before restore failed")
-		return r.reportFailedPreparation(ctx, restore, fmt.Errorf("failed to cleanup before restore: %w", err))
+	if !cleanupDone {
+		logging.Debug(ctx, "Requeuing restore reconciliation", "reason", "the restore preparation is not yet done")
+		return restore, retryAfter(r.requeueDelay)
 	}
 
-	r.recorder.Eventf(restore, nil, corev1.EventTypeNormal, ReasonCleanupCompleted, actionPrepareRestore, "Cleanup before restore completed")
+	r.recorder.Eventf(restore, nil, corev1.EventTypeNormal, ReasonCleanupCompleted, actionPrepareRestore, "Cleanup and scale-down before restore completed")
 
 	updated, err := newConditionUpdater(r.k8sClient).setConditions(ctx, restore, metav1.Condition{
 		Type:    k8sv1.ConditionPrepared,

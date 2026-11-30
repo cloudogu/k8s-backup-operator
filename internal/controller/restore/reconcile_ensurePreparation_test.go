@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	k8sv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
+	"github.com/cloudogu/k8s-backup-operator/internal/conditions"
 	"github.com/cloudogu/k8s-backup-operator/internal/controller/restore/state"
 	"github.com/cloudogu/k8s-backup-operator/internal/provider/velero"
 	"github.com/cloudogu/k8s-registry-lib/repository"
@@ -37,7 +38,7 @@ func TestPreparationScalesDownCleansUpAndPersistsItsMilestoneWithoutStartingTheR
 	var stageOrder []string
 	recorderMock := newMockEventRecorder(t)
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonPreparing, actionPrepareRestore, "Preparation in progress - scale down and cleanup").Once()
-	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonCleanupCompleted, actionPrepareRestore, "Cleanup before restore completed").Once()
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonCleanupCompleted, actionPrepareRestore, "Cleanup and scale-down before restore completed").Once()
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonPreparationCompleted, actionPrepareRestore, "Preparation completed").Once()
 
 	recordProviderCheck := interceptor.Funcs{
@@ -58,7 +59,7 @@ func TestPreparationScalesDownCleansUpAndPersistsItsMilestoneWithoutStartingTheR
 		assert.Equal(t, state.KindLegacy, restoreState.Kind, "the cleanup must get the collected state of the source backup")
 		assert.Equal(t, restore.Spec, spec, "the cleanup must get the spec to keep ignored or excluded units")
 		stageOrder = append(stageOrder, "cleanup")
-	}).Return(nil).Once()
+	}).Return(true, nil).Once()
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
 	maintenanceMock.EXPECT().GetStatus(t.Context()).Run(func(context.Context) {
 		stageOrder = append(stageOrder, "maintenance")
@@ -78,7 +79,7 @@ func TestPreparationScalesDownCleansUpAndPersistsItsMilestoneWithoutStartingTheR
 	assert.Equal(t, ctrl.Result{RequeueAfter: defaultRequeueDelay}, results[0], "the preparation must end the reconciliation")
 	assert.Equal(t, []recordedClientAction{statusUpdateOf(restore)}, fixture.clientActions.snapshot(),
 		"the preparation must persist its milestone in one status write")
-	assert.Equal(t, []string{"provider-ready", "maintenance", "scale-down", "cleanup"}, stageOrder)
+	assert.Equal(t, []string{"provider-ready", "maintenance", "cleanup", "scale-down"}, stageOrder)
 	assertPreparedCondition(t, fixture.client, metav1.ConditionTrue, ReasonPreparationCompleted)
 }
 
@@ -142,7 +143,7 @@ func TestPreparationIsSkippedForAnUnpreparedRestoreThatAlreadyHasAUnitChild(t *t
 		scaleManager: newMockScaleManager(t),
 	}
 
-	_, outcome := reconciler.ensurePreparation(testCtx, restore)
+	_, outcome := reconciler.ensurePreparation(t.Context(), restore)
 
 	assert.Equal(t, next(), outcome, "the workflow must continue without preparing again")
 }
@@ -164,7 +165,7 @@ func TestAnUnlistableProviderChildRetriesThePreparation(t *testing.T) {
 		scaleManager: newMockScaleManager(t),
 	}
 
-	_, outcome := reconciler.ensurePreparation(testCtx, restore)
+	_, outcome := reconciler.ensurePreparation(t.Context(), restore)
 
 	require.ErrorIs(t, outcome.err, assert.AnError)
 	assert.ErrorContains(t, outcome.err, "failed to determine the owned children of restore test-restore")
@@ -174,7 +175,7 @@ func TestPreparationContinuesWhenTheMaintenanceModeCannotBeActivated(t *testing.
 	restore := withInitializedConditions(withMetadata(newParentRestore()))
 	recorderMock := newMockEventRecorder(t)
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonPreparing, actionPrepareRestore, "Preparation in progress - scale down and cleanup").Once()
-	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonCleanupCompleted, actionPrepareRestore, "Cleanup before restore completed").Once()
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonCleanupCompleted, actionPrepareRestore, "Cleanup and scale-down before restore completed").Once()
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonMaintenanceModeActivated, actionActivateMaintenanceMode, "Could not activate maintenance mode; continuing restore.").Once()
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonPreparationCompleted, actionPrepareRestore, "Preparation completed").Once()
 
@@ -187,7 +188,7 @@ func TestPreparationContinuesWhenTheMaintenanceModeCannotBeActivated(t *testing.
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Once()
 	cleanupMock := newMockCleanupManager(t)
-	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(nil).Once()
+	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
 		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, cleanupMock, scaleMock, requeueAfterTest, testBackupStorage, testProviderDeployment)
@@ -212,11 +213,13 @@ func TestAFailedScaleDownReportsPreparedFalseAndRetriesWithoutCleaningUp(t *test
 
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
 	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
+	cleanupMock := newMockCleanupManager(t)
+	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(assert.AnError).Once()
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
-		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, newMockCleanupManager(t), scaleMock, requeueAfterTest, testBackupStorage, testProviderDeployment)
+		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, cleanupMock, scaleMock, requeueAfterTest, testBackupStorage, testProviderDeployment)
 		reconciler.maintenanceModeSwitch = maintenanceMock
 		return reconciler.Reconcile
 	}
@@ -244,9 +247,8 @@ func TestAFailedCleanupReportsPreparedFalseAndRetries(t *testing.T) {
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
 	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
 	scaleMock := newMockScaleManager(t)
-	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Once()
 	cleanupMock := newMockCleanupManager(t)
-	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(assert.AnError).Once()
+	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(false, assert.AnError).Once()
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
 		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, cleanupMock, scaleMock, requeueAfterTest, testBackupStorage, testProviderDeployment)
@@ -261,6 +263,32 @@ func TestAFailedCleanupReportsPreparedFalseAndRetries(t *testing.T) {
 	assert.ErrorContains(t, errs[0], "failed to cleanup before restore")
 	assert.Equal(t, ctrl.Result{}, results[0])
 	assertPreparedCondition(t, fixture.client, metav1.ConditionFalse, ReasonPreparationFailed)
+}
+
+func TestACleanupWithDoneFalseReportsPreparedFalseAndRetries(t *testing.T) {
+	restore := withInitializedConditions(withMetadata(newParentRestore()))
+	recorderMock := newMockEventRecorder(t)
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonPreparing, actionPrepareRestore, "Preparation in progress - scale down and cleanup").Once()
+
+	maintenanceMock := newMockMaintenanceModeSwitch(t)
+	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
+	scaleMock := newMockScaleManager(t)
+	scaleMock.EXPECT().ScaleDown(t.Context(), mock.Anything, mock.Anything).Return(nil).Once()
+	cleanupMock := newMockCleanupManager(t)
+	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(false, nil).Once()
+
+	factory := func(fakeClient client.WithWatch) reconcileFunction {
+		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, cleanupMock, scaleMock, requeueAfterTest, testBackupStorage, testProviderDeployment)
+		reconciler.maintenanceModeSwitch = maintenanceMock
+		return reconciler.Reconcile
+	}
+	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, factory, restore, readyStorageLocation(), readyProviderDeployment(), usableSourceBackup())
+
+	results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
+
+	require.NoError(t, errs[0])
+	assert.Equal(t, ctrl.Result{RequeueAfter: requeueAfterTest}, results[0])
+	assertPreparedCondition(t, fixture.client, metav1.ConditionUnknown, conditions.ReasonPending)
 }
 
 func TestAFailedStateCollectionReportsPreparedFalseWithoutTouchingTheEcosystem(t *testing.T) {
@@ -295,14 +323,14 @@ func TestAnUnpersistablePreparationMilestoneIsRetriedWithoutStartingTheRestore(t
 	restore := withInitializedConditions(withMetadata(newParentRestore()))
 	recorderMock := newMockEventRecorder(t)
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonPreparing, actionPrepareRestore, "Preparation in progress - scale down and cleanup").Once()
-	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonCleanupCompleted, actionPrepareRestore, "Cleanup before restore completed").Once()
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonCleanupCompleted, actionPrepareRestore, "Cleanup and scale-down before restore completed").Once()
 
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
 	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Once()
 	cleanupMock := newMockCleanupManager(t)
-	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(nil).Once()
+	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
 		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, cleanupMock, scaleMock, requeueAfterTest, testBackupStorage, testProviderDeployment)
@@ -387,7 +415,7 @@ func TestAnUnreadyProviderIsReportedOnceAndTheRecoveryIsReportedOnce(t *testing.
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Once()
 	cleanupMock := newMockCleanupManager(t)
-	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(nil).Once()
+	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
 		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, cleanupMock, scaleMock, requeueAfterTest, testBackupStorage, testProviderDeployment)

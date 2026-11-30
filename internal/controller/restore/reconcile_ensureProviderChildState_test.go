@@ -62,11 +62,11 @@ func TestNameConflictsFailsTheRestoreBeforePreparation(t *testing.T) {
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), matchesVeleroRestoreNamed(conflicting.Name), corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCreateProviderRestore,
 		"velero restore [test-restore-dogu-ldap] conflicts with the expected child: it is not controlled by restore [test-restore] and must not be adopted").Return()
 	collectorMock := newMockStateCollector(t)
-	collectorMock.EXPECT().Collect(testCtx, restore).Return(globalConfigAndLdapUnits(), nil)
+	collectorMock.EXPECT().Collect(t.Context(), restore).Return(globalConfigAndLdapUnits(), nil)
 	testClient := newTestClientWithParent(t, interceptor.Funcs{}, restore, conflicting)
 	reconciler := &restoreReconciler{recorder: recorderMock, k8sClient: testClient, stateCollector: collectorMock}
 
-	updated, outcome := reconciler.ensureProviderChildState(testCtx, restore)
+	updated, outcome := reconciler.ensureProviderChildState(t.Context(), restore)
 
 	assert.Equal(t, abort(), outcome, "a conflict is terminal")
 	successfulCondition := findSuccessfulCondition(updated)
@@ -87,7 +87,7 @@ func TestNameConflictsAreNotCheckedOnceThePreparationHappened(t *testing.T) {
 		stateCollector: newMockStateCollector(t),
 	}
 
-	_, outcome := reconciler.ensureProviderChildState(testCtx, restore)
+	_, outcome := reconciler.ensureProviderChildState(t.Context(), restore)
 
 	assert.Equal(t, next(), outcome, "the check only protects the preparation")
 }
@@ -97,11 +97,11 @@ func TestForeignRestoreOfAnExcludedUnitChildIsNoConflict(t *testing.T) {
 	restore.Spec.ExcludedDogus = []string{testLdapUnit.Name}
 
 	collectorMock := newMockStateCollector(t)
-	collectorMock.EXPECT().Collect(testCtx, restore).Return(globalConfigAndLdapUnits(), nil)
+	collectorMock.EXPECT().Collect(t.Context(), restore).Return(globalConfigAndLdapUnits(), nil)
 	testClient := newTestClientWithParent(t, interceptor.Funcs{}, restore, foreignChild(restore, testLdapUnit))
 	reconciler := &restoreReconciler{k8sClient: testClient, stateCollector: collectorMock}
 
-	_, outcome := reconciler.ensureProviderChildState(testCtx, restore)
+	_, outcome := reconciler.ensureProviderChildState(t.Context(), restore)
 
 	assert.Equal(t, next(), outcome, "only the children of the units to restore can conflict")
 }
@@ -109,11 +109,11 @@ func TestForeignRestoreOfAnExcludedUnitChildIsNoConflict(t *testing.T) {
 func TestBackupIsMissingCannotConflict(t *testing.T) {
 	restore := withInitializedConditions(withMetadata(newParentRestore()))
 	collectorMock := newMockStateCollector(t)
-	collectorMock.EXPECT().Collect(testCtx, restore).Return(state.RestoreState{Kind: state.KindNotFound}, nil)
+	collectorMock.EXPECT().Collect(t.Context(), restore).Return(state.RestoreState{Kind: state.KindNotFound}, nil)
 	testClient := newTestClientWithParent(t, interceptor.Funcs{}, restore, foreignChild(restore, testLegacyUnit))
 	reconciler := &restoreReconciler{k8sClient: testClient, stateCollector: collectorMock}
 
-	_, outcome := reconciler.ensureProviderChildState(testCtx, restore)
+	_, outcome := reconciler.ensureProviderChildState(t.Context(), restore)
 
 	assert.Equal(t, next(), outcome, "the source backup check reports the missing backup")
 }
@@ -121,10 +121,10 @@ func TestBackupIsMissingCannotConflict(t *testing.T) {
 func TestBackupListErrorIsRetried(t *testing.T) {
 	restore := withInitializedConditions(withMetadata(newParentRestore()))
 	collectorMock := newMockStateCollector(t)
-	collectorMock.EXPECT().Collect(testCtx, restore).Return(state.RestoreState{}, assert.AnError)
+	collectorMock.EXPECT().Collect(t.Context(), restore).Return(state.RestoreState{}, assert.AnError)
 	reconciler := &restoreReconciler{k8sClient: newTestClientWithParent(t, interceptor.Funcs{}, restore), stateCollector: collectorMock}
 
-	_, outcome := reconciler.ensureProviderChildState(testCtx, restore)
+	_, outcome := reconciler.ensureProviderChildState(t.Context(), restore)
 
 	require.ErrorIs(t, outcome.err, assert.AnError)
 	assert.ErrorContains(t, outcome.err, "failed to collect the backup of restore test-restore")

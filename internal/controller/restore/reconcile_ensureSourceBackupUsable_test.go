@@ -112,7 +112,7 @@ func TestAMalformedSourceBackupFailsTheRestore(t *testing.T) {
 	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, newSourceBackupGateFactory(t, recorderMock),
 		restore, readyStorageLocation(), readyProviderDeployment(), malformed)
 
-	results, errs := fixture.reconcileTimes(testCtx, newRestoreRequest(testRestore), 2)
+	results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 2)
 
 	for index := range results {
 		require.NoError(t, errs[index], "a malformed backup is a decided outcome, not an error")
@@ -133,7 +133,7 @@ func TestARestorableSourceBackupLetsThePreparationRun(t *testing.T) {
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Once()
 	cleanupMock := newMockCleanupManager(t)
-	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(nil).Once()
+	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
 	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
 
