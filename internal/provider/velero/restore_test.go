@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
+	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -116,7 +116,7 @@ func TestBuildRestore(t *testing.T) {
 	require.NotNil(t, controller.BlockOwnerDeletion)
 	assert.True(t, *controller.BlockOwnerDeletion)
 	assert.Equal(t, testBackup, veleroRestore.Spec.BackupName)
-	assert.Equal(t, velerov1.PolicyTypeUpdate, veleroRestore.Spec.ExistingResourcePolicy)
+	assert.Equal(t, velerov1.ResourcePolicyTypeUpdate, veleroRestore.Spec.ExistingResourcePolicy)
 	require.NotNil(t, veleroRestore.Spec.ResourceModifier)
 	require.NotNil(t, veleroRestore.Spec.ResourceModifier.APIGroup)
 	assert.Empty(t, *veleroRestore.Spec.ResourceModifier.APIGroup)
