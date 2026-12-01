@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The default is to restore the global configuration from the backup, which is the behavior before this change.
   This option requires `k8s-backup-operator-crd` version `1.10.0` or later.
 
+### Changed
+- [#201] Update `k8s-backup-lib` from `v1.9.0` to `v1.12.0` 
+- [#201] Update Go from `1.26.0` to `1.27.3`.
+- [#201] Update `controller-runtime` from `v0.23.1` to `v0.25.2` to meet the `k8s-backup-lib` dependency requirement.
+
 ## [v3.5.1] - 2026-09-22
 ### Changed
 - [#168] Update kubectl to fix CVE-2026-31789
