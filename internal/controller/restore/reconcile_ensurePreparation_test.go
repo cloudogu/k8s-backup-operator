@@ -265,7 +265,7 @@ func TestAFailedCleanupReportsPreparedFalseAndRetries(t *testing.T) {
 	assertPreparedCondition(t, fixture.client, metav1.ConditionFalse, ReasonPreparationFailed)
 }
 
-func TestACleanupWithDoneFalseReportsPreparedFalseAndRetries(t *testing.T) {
+func TestACleanupWithDoneFalseStaysPreparedUnknownAndRetries(t *testing.T) {
 	restore := withInitializedConditions(withMetadata(newParentRestore()))
 	recorderMock := newMockEventRecorder(t)
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonPreparing, actionPrepareRestore, "Preparation in progress - scale down and cleanup").Once()

@@ -13,7 +13,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -37,421 +36,577 @@ func TestNewManager(t *testing.T) {
 }
 
 func TestDefaultManager_ScaleDown(t *testing.T) {
-	t.Run("should scale down deployments", func(t *testing.T) {
-		// given
-		deploy := appsv1.Deployment{
-			Name:      "test-deploy",
-			Namespace: testNamespace,
-			Labels: map[string]string{
-				backupv1.DoguNameLabelKey: "test-dogu",
-				labelScaledownScope:       "my-scope",
+	type args struct {
+		dogus      []string
+		components []string
+	}
+	type want struct {
+		err                    assert.ErrorAssertionFunc
+		deployments            []appsv1.Deployment
+		statefulSets           []appsv1.StatefulSet
+		replicaSets            []appsv1.ReplicaSet
+		replicationControllers []corev1.ReplicationController
+	}
+	for _, tt := range []struct {
+		name   string
+		client k8sClient
+		args   args
+		want   want
+	}{
+		{
+			name: "should scale down deployments",
+			client: fake.NewClientBuilder().WithObjects(&appsv1.Deployment{
+				Name:      "test-deploy",
+				Namespace: testNamespace,
+				Labels: map[string]string{
+					backupv1.DoguNameLabelKey: "test-dogu",
+				},
+				Spec: appsv1.DeploymentSpec{
+					Replicas: new(int32(3)),
+				},
+			}).Build(),
+			args: args{dogus: []string{"test-dogu"}},
+			want: want{
+				err: assert.NoError,
+				deployments: []appsv1.Deployment{{
+					Name:            "test-deploy",
+					Namespace:       testNamespace,
+					ResourceVersion: "1000",
+					Labels: map[string]string{
+						backupv1.DoguNameLabelKey: "test-dogu",
+						labelScaledownReplicas:    "3",
+					},
+					Spec: appsv1.DeploymentSpec{
+						Replicas: new(int32(0)),
+					},
+				}},
 			},
-			Spec: appsv1.DeploymentSpec{
-				Replicas: new(int32(3)),
+		},
+		{
+			name: "should scale down replicasets",
+			client: fake.NewClientBuilder().WithObjects(&appsv1.ReplicaSet{
+				Name:      "test-rs",
+				Namespace: testNamespace,
+				Labels: map[string]string{
+					componentv1.ComponentNameLabelKey: "test-component",
+				},
+				Spec: appsv1.ReplicaSetSpec{
+					Replicas: new(int32(2)),
+				},
+			}).Build(),
+			args: args{components: []string{"test-component"}},
+			want: want{
+				err: assert.NoError,
+				replicaSets: []appsv1.ReplicaSet{{
+					Name:            "test-rs",
+					Namespace:       testNamespace,
+					ResourceVersion: "1000",
+					Labels: map[string]string{
+						componentv1.ComponentNameLabelKey: "test-component",
+						labelScaledownReplicas:            "2",
+					},
+					Spec: appsv1.ReplicaSetSpec{
+						Replicas: new(int32(0)),
+					},
+				}},
 			},
-		}
-
-		fakeClient := fake.NewClientBuilder().WithObjects(&deploy).Build()
-		sut := NewScaleManager(fakeClient, testNamespace)
-
-		// when
-		err := sut.ScaleDown(t.Context(), []string{"test-dogu"}, nil)
-
-		// then
-		require.NoError(t, err)
-		actualDeploy := &appsv1.Deployment{}
-		err = fakeClient.Get(t.Context(), types.NamespacedName{Name: "test-deploy", Namespace: testNamespace}, actualDeploy)
-		assert.NoError(t, err)
-		assert.Equal(t, new(int32(0)), actualDeploy.Spec.Replicas)
-		assert.Equal(t, "3", actualDeploy.Labels[labelScaledownReplicas])
-	})
-
-	t.Run("should scale down statefulsets", func(t *testing.T) {
-		// given
-		sts := appsv1.StatefulSet{
-			Name:      "test-sts",
-			Namespace: testNamespace,
-			Labels: map[string]string{
-				componentv1.ComponentNameLabelKey: "test-component",
-				labelScaledownScope:               "my-scope",
+		},
+		{
+			name: "should scale down statefulsets",
+			client: fake.NewClientBuilder().WithObjects(&appsv1.StatefulSet{
+				Name:      "test-sts",
+				Namespace: testNamespace,
+				Labels: map[string]string{
+					componentv1.ComponentNameLabelKey: "test-component",
+				},
+				Spec: appsv1.StatefulSetSpec{
+					Replicas: new(int32(2)),
+				},
+			}).Build(),
+			args: args{components: []string{"test-component"}},
+			want: want{
+				err: assert.NoError,
+				statefulSets: []appsv1.StatefulSet{{
+					Name:            "test-sts",
+					Namespace:       testNamespace,
+					ResourceVersion: "1000",
+					Labels: map[string]string{
+						componentv1.ComponentNameLabelKey: "test-component",
+						labelScaledownReplicas:            "2",
+					},
+					Spec: appsv1.StatefulSetSpec{
+						Replicas: new(int32(0)),
+					},
+				}},
 			},
-			Spec: appsv1.StatefulSetSpec{
-				Replicas: new(int32(2)),
+		},
+		{
+			name: "should skip replicasets with owner references",
+			client: fake.NewClientBuilder().WithObjects(&appsv1.ReplicaSet{
+				Name:      "test-rs",
+				Namespace: testNamespace,
+				Labels: map[string]string{
+					backupv1.DoguNameLabelKey: "test-dogu",
+				},
+				OwnerReferences: []metav1.OwnerReference{
+					{Name: "parent-deploy", Kind: "Deployment"},
+				},
+				Spec: appsv1.ReplicaSetSpec{
+					Replicas: new(int32(3)),
+				},
+			}).Build(),
+			args: args{dogus: []string{"test-dogu"}},
+			want: want{
+				err: assert.NoError,
+				replicaSets: []appsv1.ReplicaSet{{
+					Name:            "test-rs",
+					Namespace:       testNamespace,
+					ResourceVersion: "999",
+					Labels: map[string]string{
+						backupv1.DoguNameLabelKey: "test-dogu",
+					},
+					OwnerReferences: []metav1.OwnerReference{
+						{Name: "parent-deploy", Kind: "Deployment"},
+					},
+					Spec: appsv1.ReplicaSetSpec{
+						Replicas: new(int32(3)),
+					},
+				}},
 			},
-		}
-
-		fakeClient := fake.NewClientBuilder().WithObjects(&sts).Build()
-		sut := NewScaleManager(fakeClient, testNamespace)
-
-		// when
-		err := sut.ScaleDown(t.Context(), nil, []string{"test-component"})
-
-		// then
-		require.NoError(t, err)
-		actualSts := &appsv1.StatefulSet{}
-		err = fakeClient.Get(t.Context(), types.NamespacedName{Name: "test-sts", Namespace: testNamespace}, actualSts)
-		assert.NoError(t, err)
-		assert.Equal(t, new(int32(0)), actualSts.Spec.Replicas)
-		assert.Equal(t, "2", actualSts.Labels[labelScaledownReplicas])
-	})
-
-	t.Run("should skip replicasets with owner references", func(t *testing.T) {
-		// given
-		rs := appsv1.ReplicaSet{
-			Name:      "test-rs",
-			Namespace: testNamespace,
-			Labels: map[string]string{
-				backupv1.DoguNameLabelKey: "test-dogu",
-				labelScaledownScope:       "my-scope",
+		},
+		{
+			name: "should default to replicas to 0 when nil",
+			client: fake.NewClientBuilder().WithObjects(&appsv1.Deployment{
+				Name:      "test-deploy",
+				Namespace: testNamespace,
+				Labels: map[string]string{
+					backupv1.DoguNameLabelKey: "test-dogu",
+				},
+				Spec: appsv1.DeploymentSpec{
+					Replicas: nil,
+				},
+			}).Build(),
+			args: args{dogus: []string{"test-dogu"}},
+			want: want{
+				err: assert.NoError,
+				deployments: []appsv1.Deployment{{
+					Name:            "test-deploy",
+					Namespace:       testNamespace,
+					ResourceVersion: "1000",
+					Labels: map[string]string{
+						backupv1.DoguNameLabelKey: "test-dogu",
+						labelScaledownReplicas:    "0",
+					},
+					Spec: appsv1.DeploymentSpec{
+						Replicas: new(int32(0)),
+					},
+				}},
 			},
-			OwnerReferences: []metav1.OwnerReference{
-				{Name: "parent-deploy", Kind: "Deployment"},
+		},
+		{
+			name: "should return error on deployment list failure",
+			client: fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{List: func(ctx context.Context, client client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				// opts are empty for validating wants
+				// not beautiful, but it works ;)
+				if _, isDeploy := list.(*appsv1.DeploymentList); len(opts) > 0 && isDeploy {
+					return assert.AnError
+				}
+				return client.List(ctx, list, opts...)
+			}}).Build(),
+			args: args{dogus: []string{"test-dogu"}},
+			want: want{
+				err: func(t assert.TestingT, err error, i ...any) bool {
+					return assert.ErrorIs(t, err, assert.AnError, i) &&
+						assert.ErrorContains(t, err, "list deployments for scaledown", i)
+				},
 			},
-			Spec: appsv1.ReplicaSetSpec{
-				Replicas: new(int32(3)),
+		},
+		{
+			name: "should return error on deployment update failure",
+			client: fake.NewClientBuilder().WithObjects(&appsv1.Deployment{
+				Name:      "test-deploy",
+				Namespace: testNamespace,
+				Labels: map[string]string{
+					backupv1.DoguNameLabelKey: "test-dogu",
+				},
+				Spec: appsv1.DeploymentSpec{
+					Replicas: new(int32(3)),
+				},
+			}).WithInterceptorFuncs(interceptor.Funcs{Update: func(ctx context.Context, client client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				return assert.AnError
+			}}).Build(),
+			args: args{dogus: []string{"test-dogu"}},
+			want: want{
+				err: func(t assert.TestingT, err error, i ...any) bool {
+					return assert.ErrorIs(t, err, assert.AnError, i) &&
+						assert.ErrorContains(t, err, "scale down dogus: scale down Deployments: scale down deployment test-deploy", i)
+				},
+				deployments: []appsv1.Deployment{{
+					Name:            "test-deploy",
+					Namespace:       testNamespace,
+					ResourceVersion: "999",
+					Labels: map[string]string{
+						backupv1.DoguNameLabelKey: "test-dogu",
+					},
+					Spec: appsv1.DeploymentSpec{
+						Replicas: new(int32(3)),
+					},
+				}},
 			},
-		}
-
-		clientMock := newMockK8sClient(t)
-		clientMock.EXPECT().List(t.Context(), &appsv1.DeploymentList{}, mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-				return nil
-			})
-		clientMock.EXPECT().List(t.Context(), &appsv1.StatefulSetList{}, mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-				return nil
-			})
-		clientMock.EXPECT().List(t.Context(), &appsv1.ReplicaSetList{}, mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-				list.(*appsv1.ReplicaSetList).Items = []appsv1.ReplicaSet{rs}
-				return nil
-			})
-		clientMock.EXPECT().List(t.Context(), &corev1.ReplicationControllerList{}, mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-				return nil
-			})
-
-		sut := NewScaleManager(clientMock, testNamespace)
-
-		// when
-		err := sut.ScaleDown(t.Context(), []string{"test-dogu"}, nil)
-
-		// then
-		require.NoError(t, err)
-		// No Update should have been called
-	})
-
-	t.Run("should skip already scaled down resources", func(t *testing.T) {
-		// given
-		deploy := appsv1.Deployment{
-			Name:      "test-deploy",
-			Namespace: testNamespace,
-			Labels: map[string]string{
-				componentv1.ComponentNameLabelKey: "test-component",
-				labelScaledownScope:               "my-scope",
-				labelScaledownReplicas:            "3",
+		},
+		{
+			name: "should scale down replication-controllers",
+			client: fake.NewClientBuilder().WithObjects(&corev1.ReplicationController{
+				Name:      "test-rc",
+				Namespace: testNamespace,
+				Labels: map[string]string{
+					componentv1.ComponentNameLabelKey: "test-component",
+				},
+				Spec: corev1.ReplicationControllerSpec{
+					Replicas: new(int32(5)),
+				},
+			}).Build(),
+			args: args{components: []string{"test-component"}},
+			want: want{
+				err: assert.NoError,
+				replicationControllers: []corev1.ReplicationController{{
+					Name:            "test-rc",
+					Namespace:       testNamespace,
+					ResourceVersion: "1000",
+					Labels: map[string]string{
+						componentv1.ComponentNameLabelKey: "test-component",
+						labelScaledownReplicas:            "5",
+					},
+					Spec: corev1.ReplicationControllerSpec{
+						Replicas: new(int32(0)),
+					},
+				}},
 			},
-			Spec: appsv1.DeploymentSpec{
-				Replicas: new(int32(0)),
+		},
+		{
+			name:   "should succeed with no resources",
+			client: fake.NewClientBuilder().Build(),
+			args:   args{dogus: []string{"test-dogu"}, components: []string{"test-component"}},
+			want: want{
+				err: assert.NoError,
 			},
-		}
-
-		clientMock := newMockK8sClient(t)
-		clientMock.EXPECT().List(t.Context(), &appsv1.DeploymentList{}, mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-				list.(*appsv1.DeploymentList).Items = []appsv1.Deployment{deploy}
-				return nil
-			})
-		clientMock.EXPECT().List(t.Context(), &appsv1.StatefulSetList{}, mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-				return nil
-			})
-		clientMock.EXPECT().List(t.Context(), &appsv1.ReplicaSetList{}, mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-				return nil
-			})
-		clientMock.EXPECT().List(t.Context(), &corev1.ReplicationControllerList{}, mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-				return nil
-			})
-
-		sut := NewScaleManager(clientMock, testNamespace)
-
-		// when
-		err := sut.ScaleDown(t.Context(), nil, []string{"test-component"})
-
-		// then
-		require.NoError(t, err)
-		// No Update should have been called
-	})
-
-	t.Run("should default replicas to 0 when nil", func(t *testing.T) {
-		// given
-		deploy := appsv1.Deployment{
-			Name:      "test-deploy",
-			Namespace: testNamespace,
-			Labels: map[string]string{
-				componentv1.ComponentNameLabelKey: "test-component",
-				labelScaledownScope:               "my-scope",
+		},
+		{
+			name: "should scale down standalone replicaset",
+			client: fake.NewClientBuilder().WithObjects(&appsv1.ReplicaSet{
+				Name:      "test-rc",
+				Namespace: testNamespace,
+				Labels: map[string]string{
+					componentv1.ComponentNameLabelKey: "test-component",
+				},
+				Spec: appsv1.ReplicaSetSpec{
+					Replicas: new(int32(4)),
+				},
+			}).Build(),
+			args: args{components: []string{"test-component"}},
+			want: want{
+				err: assert.NoError,
+				replicaSets: []appsv1.ReplicaSet{{
+					Name:            "test-rc",
+					Namespace:       testNamespace,
+					ResourceVersion: "1000",
+					Labels: map[string]string{
+						componentv1.ComponentNameLabelKey: "test-component",
+						labelScaledownReplicas:            "4",
+					},
+					Spec: appsv1.ReplicaSetSpec{
+						Replicas: new(int32(0)),
+					},
+				}},
 			},
-			Spec: appsv1.DeploymentSpec{
-				Replicas: nil,
+		},
+		{
+			name: "should return error on statefulset list failure",
+			client: fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{List: func(ctx context.Context, client client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				// opts are empty for validating wants
+				// not beautiful, but it works ;)
+				if _, isStatefulSet := list.(*appsv1.StatefulSetList); len(opts) > 0 && isStatefulSet {
+					return assert.AnError
+				}
+				return client.List(ctx, list, opts...)
+			}}).Build(),
+			args: args{dogus: []string{"test-dogu"}},
+			want: want{
+				err: func(t assert.TestingT, err error, i ...any) bool {
+					return assert.ErrorIs(t, err, assert.AnError, i) &&
+						assert.ErrorContains(t, err, "list statefulsets for scaledown", i)
+				},
 			},
-		}
-
-		fakeClient := fake.NewClientBuilder().WithObjects(&deploy).Build()
-		sut := NewScaleManager(fakeClient, testNamespace)
-
-		// when
-		err := sut.ScaleDown(t.Context(), nil, []string{"test-component"})
-
-		// then
-		require.NoError(t, err)
-		actualDeploy := &appsv1.Deployment{}
-		err = fakeClient.Get(t.Context(), types.NamespacedName{Name: "test-deploy", Namespace: testNamespace}, actualDeploy)
-		assert.NoError(t, err)
-		assert.Equal(t, new(int32(0)), actualDeploy.Spec.Replicas)
-		assert.Equal(t, "0", actualDeploy.Labels[labelScaledownReplicas])
-	})
-
-	t.Run("should return error on list failure", func(t *testing.T) {
-		// given
-		clientMock := newMockK8sClient(t)
-		clientMock.EXPECT().List(t.Context(), &appsv1.DeploymentList{}, mock.Anything, mock.Anything).Return(assert.AnError)
-
-		sut := NewScaleManager(clientMock, testNamespace)
-
-		// when
-		err := sut.ScaleDown(t.Context(), nil, []string{"test-component"})
-
-		// then
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "list deployments for scaledown")
-		assert.ErrorIs(t, err, assert.AnError)
-	})
-
-	t.Run("should return error on update failure", func(t *testing.T) {
-		// given
-		deploy := appsv1.Deployment{
-			Name:      "test-deploy",
-			Namespace: testNamespace,
-			Labels: map[string]string{
-				backupv1.DoguNameLabelKey: "test-dogu",
-				labelScaledownScope:       "my-scope",
+		},
+		{
+			name: "should return error on replicaset list failure",
+			client: fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{List: func(ctx context.Context, client client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				// opts are empty for validating wants
+				// not beautiful, but it works ;)
+				if _, isReplicaSet := list.(*appsv1.ReplicaSetList); len(opts) > 0 && isReplicaSet {
+					return assert.AnError
+				}
+				return client.List(ctx, list, opts...)
+			}}).Build(),
+			args: args{dogus: []string{"test-dogu"}},
+			want: want{
+				err: func(t assert.TestingT, err error, i ...any) bool {
+					return assert.ErrorIs(t, err, assert.AnError, i) &&
+						assert.ErrorContains(t, err, "list replicasets for scaledown", i)
+				},
 			},
-			Spec: appsv1.DeploymentSpec{
-				Replicas: new(int32(3)),
+		},
+		{
+			name: "should return error on replication-controller list failure",
+			client: fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{List: func(ctx context.Context, client client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				// opts are empty for validating wants
+				// not beautiful, but it works ;)
+				if _, isReplicationController := list.(*corev1.ReplicationControllerList); len(opts) > 0 && isReplicationController {
+					return assert.AnError
+				}
+				return client.List(ctx, list, opts...)
+			}}).Build(),
+			args: args{dogus: []string{"test-dogu"}},
+			want: want{
+				err: func(t assert.TestingT, err error, i ...any) bool {
+					return assert.ErrorIs(t, err, assert.AnError, i) &&
+						assert.ErrorContains(t, err, "list replicationcontrollers for scaledown", i)
+				},
 			},
-		}
-
-		clientMock := newMockK8sClient(t)
-		clientMock.EXPECT().List(t.Context(), &appsv1.DeploymentList{}, mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-				list.(*appsv1.DeploymentList).Items = []appsv1.Deployment{deploy}
-				return nil
-			})
-		clientMock.EXPECT().Update(t.Context(), mock.Anything).Return(assert.AnError)
-
-		sut := NewScaleManager(clientMock, testNamespace)
-
-		// when
-		err := sut.ScaleDown(t.Context(), []string{"test-dogu"}, nil)
-
-		// then
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "scale down deployment test-deploy")
-		assert.ErrorIs(t, err, assert.AnError)
-	})
-
-	t.Run("should scale down replicationcontrollers", func(t *testing.T) {
-		// given
-		rc := corev1.ReplicationController{
-			Name:      "test-rc",
-			Namespace: testNamespace,
-			Labels: map[string]string{
-				backupv1.DoguNameLabelKey: "test-dogu",
-				labelScaledownScope:       "my-scope",
+		},
+		{
+			name: "should return error on statefulset update failure",
+			client: fake.NewClientBuilder().WithObjects(&appsv1.StatefulSet{
+				Name:      "test-sts",
+				Namespace: testNamespace,
+				Labels: map[string]string{
+					backupv1.DoguNameLabelKey: "test-dogu",
+				},
+				Spec: appsv1.StatefulSetSpec{
+					Replicas: new(int32(3)),
+				},
+			}).WithInterceptorFuncs(interceptor.Funcs{Update: func(ctx context.Context, client client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				return assert.AnError
+			}}).Build(),
+			args: args{dogus: []string{"test-dogu"}},
+			want: want{
+				err: func(t assert.TestingT, err error, i ...any) bool {
+					return assert.ErrorIs(t, err, assert.AnError, i) &&
+						assert.ErrorContains(t, err, "scale down dogus: scale down StatefulSets: scale down statefulset test-sts", i)
+				},
+				statefulSets: []appsv1.StatefulSet{{
+					Name:            "test-sts",
+					Namespace:       testNamespace,
+					ResourceVersion: "999",
+					Labels: map[string]string{
+						backupv1.DoguNameLabelKey: "test-dogu",
+					},
+					Spec: appsv1.StatefulSetSpec{
+						Replicas: new(int32(3)),
+					},
+				}},
 			},
-			Spec: corev1.ReplicationControllerSpec{
-				Replicas: new(int32(5)),
+		},
+		{
+			name: "should return error on replicaset update failure",
+			client: fake.NewClientBuilder().WithObjects(&appsv1.ReplicaSet{
+				Name:      "test-rs",
+				Namespace: testNamespace,
+				Labels: map[string]string{
+					backupv1.DoguNameLabelKey: "test-dogu",
+				},
+				Spec: appsv1.ReplicaSetSpec{
+					Replicas: new(int32(3)),
+				},
+			}).WithInterceptorFuncs(interceptor.Funcs{Update: func(ctx context.Context, client client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				return assert.AnError
+			}}).Build(),
+			args: args{dogus: []string{"test-dogu"}},
+			want: want{
+				err: func(t assert.TestingT, err error, i ...any) bool {
+					return assert.ErrorIs(t, err, assert.AnError, i) &&
+						assert.ErrorContains(t, err, "scale down dogus: scale down ReplicaSets: scale down replicaset test-rs", i)
+				},
+				replicaSets: []appsv1.ReplicaSet{{
+					Name:            "test-rs",
+					Namespace:       testNamespace,
+					ResourceVersion: "999",
+					Labels: map[string]string{
+						backupv1.DoguNameLabelKey: "test-dogu",
+					},
+					Spec: appsv1.ReplicaSetSpec{
+						Replicas: new(int32(3)),
+					},
+				}},
 			},
-		}
-
-		fakeClient := fake.NewClientBuilder().WithObjects(&rc).Build()
-		sut := NewScaleManager(fakeClient, testNamespace)
-
-		// when
-		err := sut.ScaleDown(t.Context(), []string{"test-dogu"}, nil)
-
-		// then
-		require.NoError(t, err)
-		actualRc := &corev1.ReplicationController{}
-		err = fakeClient.Get(t.Context(), types.NamespacedName{Name: "test-rc", Namespace: testNamespace}, actualRc)
-		assert.NoError(t, err)
-		assert.Equal(t, new(int32(0)), actualRc.Spec.Replicas)
-		assert.Equal(t, "5", actualRc.Labels[labelScaledownReplicas])
-	})
-
-	t.Run("should succeed with no resources", func(t *testing.T) {
-		// given
-		fakeClient := fake.NewClientBuilder().Build()
-		sut := NewScaleManager(fakeClient, testNamespace)
-
-		// when
-		err := sut.ScaleDown(t.Context(), []string{"test-dogu"}, []string{"test-component"})
-
-		// then
-		require.NoError(t, err)
-	})
-
-	t.Run("should scale down standalone replicaset", func(t *testing.T) {
-		// given
-		rs := appsv1.ReplicaSet{
-			Name:      "test-rs",
-			Namespace: testNamespace,
-			Labels: map[string]string{
-				backupv1.DoguNameLabelKey: "test-dogu",
-				labelScaledownScope:       "my-scope",
+		},
+		{
+			name: "should return error on replication-controller update failure",
+			client: fake.NewClientBuilder().WithObjects(&corev1.ReplicationController{
+				Name:      "test-rc",
+				Namespace: testNamespace,
+				Labels: map[string]string{
+					backupv1.DoguNameLabelKey: "test-dogu",
+				},
+				Spec: corev1.ReplicationControllerSpec{
+					Replicas: new(int32(3)),
+				},
+			}).WithInterceptorFuncs(interceptor.Funcs{Update: func(ctx context.Context, client client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				return assert.AnError
+			}}).Build(),
+			args: args{dogus: []string{"test-dogu"}},
+			want: want{
+				err: func(t assert.TestingT, err error, i ...any) bool {
+					return assert.ErrorIs(t, err, assert.AnError, i) &&
+						assert.ErrorContains(t, err, "scale down dogus: scale down ReplicationControllers: scale down replicationcontroller test-rc", i)
+				},
+				replicationControllers: []corev1.ReplicationController{{
+					Name:            "test-rc",
+					Namespace:       testNamespace,
+					ResourceVersion: "999",
+					Labels: map[string]string{
+						backupv1.DoguNameLabelKey: "test-dogu",
+					},
+					Spec: corev1.ReplicationControllerSpec{
+						Replicas: new(int32(3)),
+					},
+				}},
 			},
-			Spec: appsv1.ReplicaSetSpec{Replicas: new(int32(4))},
-		}
+		},
+		{
+			name: "should only scale down if in dogus or components list",
+			client: fake.NewClientBuilder().WithObjects(&appsv1.Deployment{
+				Name:      "test-deploy",
+				Namespace: testNamespace,
+				Labels: map[string]string{
+					backupv1.DoguNameLabelKey: "other",
+				},
+				Spec: appsv1.DeploymentSpec{
+					Replicas: new(int32(3)),
+				},
+			}, &appsv1.StatefulSet{
+				Name:      "test-sts",
+				Namespace: testNamespace,
+				// no label
+				Spec: appsv1.StatefulSetSpec{
+					Replicas: new(int32(3)),
+				},
+			}, &appsv1.ReplicaSet{
+				Name:      "test-rs1",
+				Namespace: testNamespace,
+				Labels: map[string]string{
+					componentv1.ComponentNameLabelKey: "other",
+				},
+				Spec: appsv1.ReplicaSetSpec{
+					Replicas: new(int32(3)),
+				},
+			}, &appsv1.ReplicaSet{
+				Name:      "test-rs2",
+				Namespace: testNamespace,
+				Labels: map[string]string{
+					componentv1.ComponentNameLabelKey: "test-component",
+				},
+				Spec: appsv1.ReplicaSetSpec{
+					Replicas: new(int32(3)),
+				},
+			}, &corev1.ReplicationController{
+				Name:      "test-rc",
+				Namespace: testNamespace,
+				Labels: map[string]string{
+					backupv1.DoguNameLabelKey: "test-dogu",
+				},
+				Spec: corev1.ReplicationControllerSpec{
+					Replicas: new(int32(3)),
+				},
+			}).Build(),
+			args: args{dogus: []string{"test-dogu"}, components: []string{"test-component"}},
+			want: want{
+				err: assert.NoError,
+				deployments: []appsv1.Deployment{{
+					Name:            "test-deploy",
+					Namespace:       testNamespace,
+					ResourceVersion: "999",
+					Labels: map[string]string{
+						backupv1.DoguNameLabelKey: "other",
+					},
+					Spec: appsv1.DeploymentSpec{
+						Replicas: new(int32(3)),
+					},
+				}},
+				statefulSets: []appsv1.StatefulSet{{
+					Name:            "test-sts",
+					Namespace:       testNamespace,
+					ResourceVersion: "999",
+					Spec: appsv1.StatefulSetSpec{
+						Replicas: new(int32(3)),
+					},
+				}},
+				replicaSets: []appsv1.ReplicaSet{
+					{
+						Name:            "test-rs1",
+						Namespace:       testNamespace,
+						ResourceVersion: "999",
+						Labels: map[string]string{
+							componentv1.ComponentNameLabelKey: "other",
+						},
+						Spec: appsv1.ReplicaSetSpec{
+							Replicas: new(int32(3)),
+						},
+					},
+					{
+						Name:            "test-rs2",
+						Namespace:       testNamespace,
+						ResourceVersion: "1000",
+						Labels: map[string]string{
+							componentv1.ComponentNameLabelKey: "test-component",
+							labelScaledownReplicas:            "3",
+						},
+						Spec: appsv1.ReplicaSetSpec{
+							Replicas: new(int32(0)),
+						},
+					},
+				},
+				replicationControllers: []corev1.ReplicationController{{
+					Name:            "test-rc",
+					Namespace:       testNamespace,
+					ResourceVersion: "1000",
+					Labels: map[string]string{
+						backupv1.DoguNameLabelKey: "test-dogu",
+						labelScaledownReplicas:    "3",
+					},
+					Spec: corev1.ReplicationControllerSpec{
+						Replicas: new(int32(0)),
+					},
+				}},
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sut := NewScaleManager(tt.client, testNamespace)
 
-		fakeClient := fake.NewClientBuilder().WithObjects(&rs).Build()
+			tt.want.err(t, sut.ScaleDown(t.Context(), tt.args.dogus, tt.args.components))
 
-		// when
-		err := NewScaleManager(fakeClient, testNamespace).ScaleDown(t.Context(), []string{"test-dogu"}, nil)
+			actualDeployments := appsv1.DeploymentList{}
+			err := tt.client.List(t.Context(), &actualDeployments)
+			assert.NoError(t, err)
+			assert.ElementsMatch(t, tt.want.deployments, actualDeployments.Items)
 
-		// then
-		require.NoError(t, err)
-		actualRs := &appsv1.ReplicaSet{}
-		err = fakeClient.Get(t.Context(), types.NamespacedName{Name: "test-rs", Namespace: testNamespace}, actualRs)
-		assert.NoError(t, err)
-		assert.Equal(t, new(int32(0)), actualRs.Spec.Replicas)
-		assert.Equal(t, "4", actualRs.Labels[labelScaledownReplicas])
-	})
+			actualStatefulSets := appsv1.StatefulSetList{}
+			err = tt.client.List(t.Context(), &actualStatefulSets)
+			assert.NoError(t, err)
+			assert.ElementsMatch(t, tt.want.statefulSets, actualStatefulSets.Items)
 
-	t.Run("should return error on statefulset list failure", func(t *testing.T) {
-		// given
-		clientMock := newMockK8sClient(t)
-		clientMock.EXPECT().List(t.Context(), &appsv1.DeploymentList{}, mock.Anything, mock.Anything).RunAndReturn(emptyList)
-		clientMock.EXPECT().List(t.Context(), &appsv1.StatefulSetList{}, mock.Anything, mock.Anything).Return(assert.AnError)
+			actualReplicaSets := appsv1.ReplicaSetList{}
+			err = tt.client.List(t.Context(), &actualReplicaSets)
+			assert.NoError(t, err)
+			assert.ElementsMatch(t, tt.want.replicaSets, actualReplicaSets.Items)
 
-		// when
-		err := NewScaleManager(clientMock, testNamespace).ScaleDown(t.Context(), []string{"test-dogu"}, nil)
-
-		// then
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "scale down StatefulSets")
-	})
-
-	t.Run("should return error on replicaset list failure", func(t *testing.T) {
-		// given
-		clientMock := newMockK8sClient(t)
-		clientMock.EXPECT().List(t.Context(), &appsv1.DeploymentList{}, mock.Anything, mock.Anything).RunAndReturn(emptyList)
-		clientMock.EXPECT().List(t.Context(), &appsv1.StatefulSetList{}, mock.Anything, mock.Anything).RunAndReturn(emptyList)
-		clientMock.EXPECT().List(t.Context(), &appsv1.ReplicaSetList{}, mock.Anything, mock.Anything).Return(assert.AnError)
-
-		// when
-		err := NewScaleManager(clientMock, testNamespace).ScaleDown(t.Context(), []string{"test-dogu"}, nil)
-
-		// then
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "scale down ReplicaSets")
-	})
-
-	t.Run("should return error on replicationcontroller list failure", func(t *testing.T) {
-		// given
-		clientMock := newMockK8sClient(t)
-		clientMock.EXPECT().List(t.Context(), &appsv1.DeploymentList{}, mock.Anything, mock.Anything).RunAndReturn(emptyList)
-		clientMock.EXPECT().List(t.Context(), &appsv1.StatefulSetList{}, mock.Anything, mock.Anything).RunAndReturn(emptyList)
-		clientMock.EXPECT().List(t.Context(), &appsv1.ReplicaSetList{}, mock.Anything, mock.Anything).RunAndReturn(emptyList)
-		clientMock.EXPECT().List(t.Context(), &corev1.ReplicationControllerList{}, mock.Anything, mock.Anything).Return(assert.AnError)
-
-		// when
-		err := NewScaleManager(clientMock, testNamespace).ScaleDown(t.Context(), []string{"test-dogu"}, nil)
-
-		// then
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "scale down ReplicationControllers")
-	})
-
-	t.Run("should return error on statefulset update failure", func(t *testing.T) {
-		// given
-		sts := appsv1.StatefulSet{
-			Name:   "test-sts",
-			Labels: map[string]string{labelScaledownScope: "my-scope"},
-			Spec:   appsv1.StatefulSetSpec{Replicas: new(int32(2))},
-		}
-
-		clientMock := newMockK8sClient(t)
-		clientMock.EXPECT().List(t.Context(), &appsv1.DeploymentList{}, mock.Anything, mock.Anything).RunAndReturn(emptyList)
-		clientMock.EXPECT().List(t.Context(), &appsv1.StatefulSetList{}, mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-				list.(*appsv1.StatefulSetList).Items = []appsv1.StatefulSet{sts}
-				return nil
-			})
-		clientMock.EXPECT().Update(t.Context(), mock.Anything).Return(assert.AnError)
-
-		// when
-		err := NewScaleManager(clientMock, testNamespace).ScaleDown(t.Context(), []string{"test-dogu"}, nil)
-
-		// then
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "scale down statefulset test-sts")
-	})
-
-	t.Run("should return error on replicaset update failure", func(t *testing.T) {
-		// given
-		rs := appsv1.ReplicaSet{
-			Name:   "test-rs",
-			Labels: map[string]string{labelScaledownScope: "my-scope"},
-			Spec:   appsv1.ReplicaSetSpec{Replicas: new(int32(2))},
-		}
-
-		clientMock := newMockK8sClient(t)
-		clientMock.EXPECT().List(t.Context(), &appsv1.DeploymentList{}, mock.Anything, mock.Anything).RunAndReturn(emptyList)
-		clientMock.EXPECT().List(t.Context(), &appsv1.StatefulSetList{}, mock.Anything, mock.Anything).RunAndReturn(emptyList)
-		clientMock.EXPECT().List(t.Context(), &appsv1.ReplicaSetList{}, mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-				list.(*appsv1.ReplicaSetList).Items = []appsv1.ReplicaSet{rs}
-				return nil
-			})
-		clientMock.EXPECT().Update(t.Context(), mock.Anything).Return(assert.AnError)
-
-		// when
-		err := NewScaleManager(clientMock, testNamespace).ScaleDown(t.Context(), []string{"test-dogu"}, nil)
-
-		// then
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "scale down replicaset test-rs")
-	})
-
-	t.Run("should return error on replicationcontroller update failure", func(t *testing.T) {
-		// given
-		rc := corev1.ReplicationController{
-			Name:   "test-rc",
-			Labels: map[string]string{labelScaledownScope: "my-scope"},
-			Spec:   corev1.ReplicationControllerSpec{Replicas: new(int32(2))},
-		}
-
-		clientMock := newMockK8sClient(t)
-		clientMock.EXPECT().List(t.Context(), &appsv1.DeploymentList{}, mock.Anything, mock.Anything).RunAndReturn(emptyList)
-		clientMock.EXPECT().List(t.Context(), &appsv1.StatefulSetList{}, mock.Anything, mock.Anything).RunAndReturn(emptyList)
-		clientMock.EXPECT().List(t.Context(), &appsv1.ReplicaSetList{}, mock.Anything, mock.Anything).RunAndReturn(emptyList)
-		clientMock.EXPECT().List(t.Context(), &corev1.ReplicationControllerList{}, mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-				list.(*corev1.ReplicationControllerList).Items = []corev1.ReplicationController{rc}
-				return nil
-			})
-		clientMock.EXPECT().Update(t.Context(), mock.Anything).Return(assert.AnError)
-
-		// when
-		err := NewScaleManager(clientMock, testNamespace).ScaleDown(t.Context(), []string{"test-dogu"}, nil)
-
-		// then
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "scale down replicationcontroller test-rc")
-	})
+			actualReplicationControllers := corev1.ReplicationControllerList{}
+			err = tt.client.List(t.Context(), &actualReplicationControllers)
+			assert.NoError(t, err)
+			assert.ElementsMatch(t, tt.want.replicationControllers, actualReplicationControllers.Items)
+		})
+	}
 }
 
 func TestDefaultManager_ScaleUp(t *testing.T) {
@@ -461,7 +616,6 @@ func TestDefaultManager_ScaleUp(t *testing.T) {
 			Name:      "test-deploy",
 			Namespace: testNamespace,
 			Labels: map[string]string{
-				labelScaledownScope:    "my-scope",
 				labelScaledownReplicas: "3",
 			},
 			Spec: appsv1.DeploymentSpec{
@@ -510,9 +664,6 @@ func TestDefaultManager_ScaleUp(t *testing.T) {
 		deploy := appsv1.Deployment{
 			Name:      "test-deploy",
 			Namespace: testNamespace,
-			Labels: map[string]string{
-				labelScaledownScope: "my-scope",
-			},
 			Spec: appsv1.DeploymentSpec{
 				Replicas: new(int32(1)),
 			},
@@ -550,25 +701,25 @@ func TestDefaultManager_ScaleUp(t *testing.T) {
 	t.Run("should not update workloads that already have their target replicas", func(t *testing.T) {
 		deployment := appsv1.Deployment{
 			Labels: map[string]string{
-				labelScaledownScope: "my-scope", labelScaledownReplicas: "3",
+				labelScaledownReplicas: "3",
 			},
 			Spec: appsv1.DeploymentSpec{Replicas: new(int32(3))},
 		}
 		statefulSet := appsv1.StatefulSet{
 			Labels: map[string]string{
-				labelScaledownScope: "my-scope", labelScaledownReplicas: "2",
+				labelScaledownReplicas: "2",
 			},
 			Spec: appsv1.StatefulSetSpec{Replicas: new(int32(2))},
 		}
 		replicaSet := appsv1.ReplicaSet{
 			Labels: map[string]string{
-				labelScaledownScope: "my-scope", labelScaledownReplicas: "4",
+				labelScaledownReplicas: "4",
 			},
 			Spec: appsv1.ReplicaSetSpec{Replicas: new(int32(4))},
 		}
 		replicationController := corev1.ReplicationController{
 			Labels: map[string]string{
-				labelScaledownScope: "my-scope", labelScaledownReplicas: "5",
+				labelScaledownReplicas: "5",
 			},
 			Spec: corev1.ReplicationControllerSpec{Replicas: new(int32(5))},
 		}
@@ -606,7 +757,6 @@ func TestDefaultManager_ScaleUp(t *testing.T) {
 			Name:      "test-deploy",
 			Namespace: testNamespace,
 			Labels: map[string]string{
-				labelScaledownScope:    "my-scope",
 				labelScaledownReplicas: "invalid",
 			},
 			Spec: appsv1.DeploymentSpec{
@@ -653,7 +803,6 @@ func TestDefaultManager_ScaleUp(t *testing.T) {
 			Name:      "test-deploy",
 			Namespace: testNamespace,
 			Labels: map[string]string{
-				labelScaledownScope:    "my-scope",
 				labelScaledownReplicas: "3",
 			},
 			Spec: appsv1.DeploymentSpec{
@@ -684,7 +833,7 @@ func TestDefaultManager_ScaleUp(t *testing.T) {
 		// given
 		sts := appsv1.StatefulSet{
 			Name:   "test-sts",
-			Labels: map[string]string{labelScaledownScope: "my-scope", labelScaledownReplicas: "2"},
+			Labels: map[string]string{labelScaledownReplicas: "2"},
 			Spec:   appsv1.StatefulSetSpec{Replicas: new(int32(0))},
 		}
 
@@ -717,7 +866,7 @@ func TestDefaultManager_ScaleUp(t *testing.T) {
 		// given
 		rs := appsv1.ReplicaSet{
 			Name:   "test-rs",
-			Labels: map[string]string{labelScaledownScope: "my-scope", labelScaledownReplicas: "4"},
+			Labels: map[string]string{labelScaledownReplicas: "4"},
 			Spec:   appsv1.ReplicaSetSpec{Replicas: new(int32(0))},
 		}
 
@@ -795,7 +944,7 @@ func TestDefaultManager_ScaleUp(t *testing.T) {
 		// given
 		sts := appsv1.StatefulSet{
 			Name:   "test-sts",
-			Labels: map[string]string{labelScaledownScope: "my-scope", labelScaledownReplicas: "invalid"},
+			Labels: map[string]string{labelScaledownReplicas: "invalid"},
 		}
 
 		clientMock := newMockK8sClient(t)
@@ -818,7 +967,7 @@ func TestDefaultManager_ScaleUp(t *testing.T) {
 		// given
 		rs := appsv1.ReplicaSet{
 			Name:   "test-rs",
-			Labels: map[string]string{labelScaledownScope: "my-scope", labelScaledownReplicas: "invalid"},
+			Labels: map[string]string{labelScaledownReplicas: "invalid"},
 		}
 
 		clientMock := newMockK8sClient(t)
@@ -842,7 +991,7 @@ func TestDefaultManager_ScaleUp(t *testing.T) {
 		// given
 		rc := corev1.ReplicationController{
 			Name:   "test-rc",
-			Labels: map[string]string{labelScaledownScope: "my-scope", labelScaledownReplicas: "invalid"},
+			Labels: map[string]string{labelScaledownReplicas: "invalid"},
 		}
 
 		clientMock := newMockK8sClient(t)
@@ -867,7 +1016,7 @@ func TestDefaultManager_ScaleUp(t *testing.T) {
 		// given
 		sts := appsv1.StatefulSet{
 			Name:   "test-sts",
-			Labels: map[string]string{labelScaledownScope: "my-scope", labelScaledownReplicas: "2"},
+			Labels: map[string]string{labelScaledownReplicas: "2"},
 		}
 
 		clientMock := newMockK8sClient(t)
@@ -891,7 +1040,7 @@ func TestDefaultManager_ScaleUp(t *testing.T) {
 		// given
 		rs := appsv1.ReplicaSet{
 			Name:   "test-rs",
-			Labels: map[string]string{labelScaledownScope: "my-scope", labelScaledownReplicas: "4"},
+			Labels: map[string]string{labelScaledownReplicas: "4"},
 		}
 
 		clientMock := newMockK8sClient(t)
@@ -916,7 +1065,7 @@ func TestDefaultManager_ScaleUp(t *testing.T) {
 		// given
 		rc := corev1.ReplicationController{
 			Name:   "test-rc",
-			Labels: map[string]string{labelScaledownScope: "my-scope", labelScaledownReplicas: "5"},
+			Labels: map[string]string{labelScaledownReplicas: "5"},
 		}
 
 		clientMock := newMockK8sClient(t)
@@ -944,7 +1093,6 @@ func TestDefaultManager_ScaleUp(t *testing.T) {
 			Name:      "test-rc",
 			Namespace: testNamespace,
 			Labels: map[string]string{
-				labelScaledownScope:    "my-scope",
 				labelScaledownReplicas: "5",
 			},
 			Spec: corev1.ReplicationControllerSpec{
@@ -1040,7 +1188,6 @@ func TestFinalizeScaleUpRemovesReplicaLabelsFromEverySupportedWorkload(t *testin
 	names := []string{"deployment", "statefulset", "replicaset", "replicationcontroller"}
 	for i, workload := range workloads {
 		require.NoError(t, testClient.Get(t.Context(), client.ObjectKey{Namespace: testNamespace, Name: names[i]}, workload))
-		assert.Equal(t, "restore", workload.GetLabels()[labelScaledownScope])
 		_, hasStoredReplicas := workload.GetLabels()[labelScaledownReplicas]
 		assert.False(t, hasStoredReplicas)
 	}
@@ -1118,7 +1265,6 @@ func TestFinalizeScaleUpReturnsListErrors(t *testing.T) {
 
 func recoveryLabels(target string) map[string]string {
 	return map[string]string{
-		labelScaledownScope:    "restore",
 		labelScaledownReplicas: target,
 	}
 }

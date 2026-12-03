@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	labelScaledownScope    = "k8s.cloudogu.com/restore-scaledown-scope"
 	labelScaledownReplicas = "k8s.cloudogu.com/restore-scaledown-replicas"
 )
 
@@ -62,11 +61,6 @@ func (m *DefaultManager) ScaleDown(ctx context.Context, restoredDogus, restoredC
 }
 
 func (m *DefaultManager) scaleDownListOptions(restoredDogus, restoredComponents []string) (doguSelect []client.ListOption, componentsSelect []client.ListOption, err error) {
-	hasScaledownScope, err := labels.NewRequirement(labelScaledownScope, selection.Exists, nil)
-	if err != nil {
-		return nil, nil, fmt.Errorf("create scaledown-scope requirement: %w", err)
-	}
-
 	// Select nothing if no dogus are restored
 	doguSelector := labels.Nothing()
 	if len(restoredDogus) > 0 {
@@ -76,7 +70,7 @@ func (m *DefaultManager) scaleDownListOptions(restoredDogus, restoredComponents 
 		}
 
 		doguSelector = labels.NewSelector()
-		doguSelector = doguSelector.Add(*hasScaledownScope, *inRestoredDogus)
+		doguSelector = doguSelector.Add(*inRestoredDogus)
 	}
 
 	// Select nothing if no components are restored
@@ -88,7 +82,7 @@ func (m *DefaultManager) scaleDownListOptions(restoredDogus, restoredComponents 
 		}
 
 		componentSelector = labels.NewSelector()
-		componentSelector = componentSelector.Add(*hasScaledownScope, *inRestoredComponents)
+		componentSelector = componentSelector.Add(*inRestoredComponents)
 	}
 
 	return []client.ListOption{
@@ -120,14 +114,14 @@ func (m *DefaultManager) scaleDownWorkloads(ctx context.Context, listOpts []clie
 }
 
 // ScaleUp finds all Deployments, StatefulSets, ReplicaSets, and ReplicationControllers
-// labeled with the scaledown scope label and restores the stored replica count.
+// labeled with the scaledown replicas label and restores the stored replica count.
 // The replicas label is retained so later recovery stages can identify and observe the workloads.
 func (m *DefaultManager) ScaleUp(ctx context.Context) error {
 	logging.Debug(ctx, "scaling up workloads after restore...")
 
 	listOpts := []client.ListOption{
 		client.InNamespace(m.namespace),
-		client.HasLabels{labelScaledownScope},
+		client.HasLabels{labelScaledownReplicas},
 	}
 
 	if err := m.scaleUpDeployments(ctx, listOpts); err != nil {
@@ -255,7 +249,7 @@ func (m *DefaultManager) FinalizeScaleUp(ctx context.Context) error {
 	// scaledown-replicas should only be set for workloads of the restore so we don't have to restrict this any further
 	listOpts := []client.ListOption{
 		client.InNamespace(m.namespace),
-		client.HasLabels{labelScaledownScope, labelScaledownReplicas},
+		client.HasLabels{labelScaledownReplicas},
 	}
 
 	deployments := &appsv1.DeploymentList{}
@@ -315,7 +309,7 @@ func (m *DefaultManager) removeStoredReplicasLabel(ctx context.Context, workload
 func (m *DefaultManager) AreWorkloadsReady(ctx context.Context) (bool, error) {
 	listOpts := []client.ListOption{
 		client.InNamespace(m.namespace),
-		client.HasLabels{labelScaledownScope},
+		client.HasLabels{labelScaledownReplicas},
 	}
 
 	deploymentsReady, err := m.deploymentsReady(ctx, listOpts)

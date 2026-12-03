@@ -386,13 +386,16 @@ func (r *restoreReconciler) ensurePreparation(ctx context.Context, restore *k8sv
 		return r.reportFailedPreparation(ctx, restore, fmt.Errorf("failed to cleanup before restore: %w", err))
 	}
 
-	_, restoredDogus := restoreState.RestoredDogus(restore.Spec)
+	// We do scale-down after cleanup to avoid drift-detection in the dogu operator scaling the resources up again.
+	_, restoredV3Dogus := restoreState.RestoredDogus(restore.Spec)
 	restoredComponents := restoreState.RestoredComponents(restore.Spec)
-	if err := r.scaleManager.ScaleDown(ctx, restoredDogus, restoredComponents); err != nil {
+	if err := r.scaleManager.ScaleDown(ctx, restoredV3Dogus, restoredComponents); err != nil {
 		return r.reportFailedPreparation(ctx, restore, fmt.Errorf("failed to scale down workloads before restore: %w", err))
 	}
 	logging.Info(ctx, "scaled down the workloads")
 
+	// If a workload is annotated with helm.sh/resource-policy=keep, we need to scale down in order to delete the PVC.
+	// That's why we need this check after the scale-down.
 	if !cleanupDone {
 		logging.Debug(ctx, "Requeuing restore reconciliation", "reason", "the restore preparation is not yet done")
 		return restore, retryAfter(r.requeueDelay)
