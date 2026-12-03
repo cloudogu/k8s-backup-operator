@@ -28,6 +28,8 @@ github.com/cloudogu/k8s-dogu-lib/v3 v3.4.0 h1:v5j4OKGhcBFiMB6rW+hGBQFVyq64apxoS5
 github.com/cloudogu/k8s-dogu-lib/v3 v3.4.0/go.mod h1:up4m1SOcOGDxD3EIu21fl3PEcjPfOHkHvaCKK48h0Ro=
 github.com/cloudogu/k8s-registry-lib v1.0.0 h1:ZfQKMTJuxBvAmTq0it/UG0GILzGVfqDei2HAx7iKzM0=
 github.com/cloudogu/k8s-registry-lib v1.0.0/go.mod h1:k/4tONh2jUItcv74Uiz0MmPFjt59IQfi4z8SFXZqs88=
+github.com/cloudogu/k8s-serviceaccount-lib/v2 v2.1.0 h1:YiV4W1dLMPqVoDX205j8YUgDayFeDeEHAa/e8355OEY=
+github.com/cloudogu/k8s-serviceaccount-lib/v2 v2.1.0/go.mod h1:cUkMcMp+jyFsHZmi+O7oDryxBN71ZRSlAj3VKXPYvN0=
 github.com/containerd/errdefs v1.0.0 h1:tg5yIfIlQIrxYtu9ajqY42W3lpS19XqdxRQeEwYG8PI=
 github.com/containerd/errdefs v1.0.0/go.mod h1:+YBYIdtsnF4Iw6nWZhJcqGSg/dwvV7tyJ/kCkyJ2k+M=
 github.com/containerd/errdefs/pkg v0.3.0 h1:9IKJ06FvyNlexW690DXuQNx2KA2cUJXx151Xdx3ZPPE=

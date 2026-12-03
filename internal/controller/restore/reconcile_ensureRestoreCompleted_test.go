@@ -22,7 +22,7 @@ func TestRestoreCompletionPersistsTerminalConditionsWithoutExternalRecoveryActio
 		matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonRestoreCompleted, actionCompleteRestore, "Restore successful").Return()
 	writes := &clientWrites{}
 	testClient := newTestClientWithParent(t, writes.interceptor(), restore)
-	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
+	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
 
 	updated, outcome := reconciler.ensureRestoreCompleted(t.Context(), restore)
 
@@ -38,7 +38,7 @@ func TestRestoreCompletionDoesNotCompleteBeforeMaintenanceModeDeactivation(t *te
 
 	writes := &clientWrites{}
 	reconciler := NewRestoreReconciler(
-		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
+		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
 	)
 
 	updated, outcome := reconciler.ensureRestoreCompleted(t.Context(), restore)
@@ -57,7 +57,7 @@ func TestRepeatedRestoreCompletionIsANoOp(t *testing.T) {
 
 	writes := &clientWrites{}
 	reconciler := NewRestoreReconciler(
-		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
+		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
 	)
 
 	updated, outcome := reconciler.ensureRestoreCompleted(t.Context(), restore)
@@ -72,7 +72,7 @@ func TestUnpersistableRestoreCompletionIsRetriedWithoutSuccessEvent(t *testing.T
 
 	reconciler := NewRestoreReconciler(
 		newTestClientWithParent(t, failingStatusUpdate(assert.AnError), restore),
-		nil, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
+		nil, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
 	)
 
 	_, outcome := reconciler.ensureRestoreCompleted(t.Context(), restore)

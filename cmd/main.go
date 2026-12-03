@@ -20,6 +20,7 @@ import (
 	componentv1 "github.com/cloudogu/k8s-component-lib/api/v1"
 	doguv3beta1 "github.com/cloudogu/k8s-dogu-lib/v3/api/v3beta1"
 	"github.com/cloudogu/k8s-registry-lib/repository"
+	serviceaccountv2 "github.com/cloudogu/k8s-serviceaccount-lib/v2/api/v2"
 	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -75,6 +76,7 @@ func init() {
 	utilruntime.Must(blueprintv3.AddToScheme(scheme))
 	utilruntime.Must(doguv3beta1.AddToScheme(scheme))
 	utilruntime.Must(componentv1.AddToScheme(scheme))
+	utilruntime.Must(serviceaccountv2.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
 }
 
@@ -316,6 +318,7 @@ func configureBackupReconcilers(k8sManager controllerManager, recorder eventReco
 func configureRestoreReconciler(k8sManager controllerManager, k8sClient client.WithWatch, recorder eventRecorder, operatorConfig *operatorconfig.OperatorConfig) error {
 	cleanupManager := cleanup.NewManager(k8sClient, operatorConfig.Namespace)
 	scaleManager := restorecontroller.NewScaleManager(k8sClient, operatorConfig.Namespace)
+	sareProtector := restorecontroller.NewSAREProtector(k8sClient, operatorConfig.Namespace)
 
 	requeueAfter := time.Duration(operatorConfig.RequeueTimeSeconds) * time.Second
 	restoreReconciler := restorecontroller.NewRestoreReconciler(
@@ -324,6 +327,7 @@ func configureRestoreReconciler(k8sManager controllerManager, k8sClient client.W
 		operatorConfig.Namespace,
 		cleanupManager,
 		scaleManager,
+		sareProtector,
 		requeueAfter,
 		operatorConfig.BackupStorageName,
 		operatorConfig.ProviderDeploymentName,
