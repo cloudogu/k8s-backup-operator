@@ -61,20 +61,21 @@ func (s *SAREProtector) protectSelected(ctx context.Context, selector labels.Sel
 
 	var errs []error
 	for _, sare := range sareList.Items {
-		if sare.Annotations == nil {
-			sare.Annotations = make(map[string]string, 1)
-		}
-
 		if annotationValue := sare.Annotations[serviceaccountv2.DeletionPolicyAnnotationKey]; annotationValue == serviceaccountv2.DeletionPolicyKeepServiceAccountValue {
 			continue
+		}
+
+		patch := client.MergeFrom(sare.DeepCopy())
+		if sare.Annotations == nil {
+			sare.Annotations = make(map[string]string, 1)
 		}
 
 		// this annotation causes the service account operator to keep the service account in the producer when the SARE is deleted
 		sare.Annotations[serviceaccountv2.DeletionPolicyAnnotationKey] = serviceaccountv2.DeletionPolicyKeepServiceAccountValue
 
-		err = s.client.Update(ctx, &sare)
+		err = s.client.Patch(ctx, &sare, patch)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("update SARE %s: %w", sare.Name, err))
+			errs = append(errs, fmt.Errorf("patch SARE %s: %w", sare.Name, err))
 		}
 	}
 

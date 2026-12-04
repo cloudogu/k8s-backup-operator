@@ -16,6 +16,13 @@ rules:
       - list
       - delete
   - apiGroups:
+      - k8s.cloudogu.com
+    resources:
+      - serviceaccountrequests
+    verbs:
+      - list
+      - patch
+  - apiGroups:
       - ""
     resources:
       - configmaps

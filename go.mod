@@ -9,6 +9,7 @@ require (
 	github.com/cloudogu/k8s-component-lib v1.15.0
 	github.com/cloudogu/k8s-dogu-lib/v3 v3.4.0
 	github.com/cloudogu/k8s-registry-lib v1.0.0
+	github.com/cloudogu/k8s-serviceaccount-lib/v2 v2.1.0
 	github.com/dlclark/regexp2 v1.12.0
 	github.com/go-logr/logr v1.4.4
 	github.com/google/uuid v1.6.0
@@ -34,7 +35,6 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/cloudogu/ces-commons-lib v0.3.0 // indirect
 	github.com/cloudogu/cesapp-lib v0.18.3 // indirect
-	github.com/cloudogu/k8s-serviceaccount-lib/v2 v2.1.0 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/eapache/go-resiliency v1.7.0 // indirect
 	github.com/emicklei/go-restful/v3 v3.14.0 // indirect

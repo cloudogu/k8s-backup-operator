@@ -105,8 +105,8 @@ func TestSAREProtector_ProtectSARE(t *testing.T) {
 			wantSAREs: []serviceaccountv2.ServiceAccountRequest{},
 		},
 		{
-			name: "fail to update dogu SARE",
-			client: newTestClient(t, interceptor.Funcs{Update: func(ctx context.Context, client client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			name: "fail to patch dogu SARE",
+			client: newTestClient(t, interceptor.Funcs{Patch: func(ctx context.Context, client client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
 				return assert.AnError
 			}}, &serviceaccountv2.ServiceAccountRequest{
 				Name: "test-sare", Namespace: testNamespace,
@@ -118,7 +118,7 @@ func TestSAREProtector_ProtectSARE(t *testing.T) {
 			},
 			wantErr: func(t assert.TestingT, err error, i ...any) bool {
 				return assert.ErrorIs(t, err, assert.AnError) &&
-					assert.ErrorContains(t, err, "update SARE test-sare", i) &&
+					assert.ErrorContains(t, err, "patch SARE test-sare", i) &&
 					assert.ErrorContains(t, err, "add deletion policy", i) &&
 					assert.ErrorContains(t, err, "protect dogu SAREs", i)
 			},
@@ -128,8 +128,8 @@ func TestSAREProtector_ProtectSARE(t *testing.T) {
 			}},
 		},
 		{
-			name: "fail to update component SARE",
-			client: newTestClient(t, interceptor.Funcs{Update: func(ctx context.Context, client client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			name: "fail to patch component SARE",
+			client: newTestClient(t, interceptor.Funcs{Patch: func(ctx context.Context, client client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
 				return assert.AnError
 			}}, &serviceaccountv2.ServiceAccountRequest{
 				Name: "test-sare", Namespace: testNamespace,
@@ -141,7 +141,7 @@ func TestSAREProtector_ProtectSARE(t *testing.T) {
 			},
 			wantErr: func(t assert.TestingT, err error, i ...any) bool {
 				return assert.ErrorIs(t, err, assert.AnError) &&
-					assert.ErrorContains(t, err, "update SARE test-sare", i) &&
+					assert.ErrorContains(t, err, "patch SARE test-sare", i) &&
 					assert.ErrorContains(t, err, "add deletion policy", i) &&
 					assert.ErrorContains(t, err, "protect component SAREs", i)
 			},
