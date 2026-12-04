@@ -73,6 +73,7 @@ func NewRestoreReconciler(
 		requeueDelay:           requeueDelay,
 		backupStorageName:      backupStorageName,
 		providerDeploymentName: providerDeploymentName,
+		conditionUpdater:       newConditionUpdater(k8sClient),
 	}
 }
 
@@ -87,6 +88,7 @@ type restoreReconciler struct {
 	requeueDelay           time.Duration
 	backupStorageName      string
 	providerDeploymentName string
+	conditionUpdater       *conditionUpdater
 	stateCollector         stateCollector
 }
 
@@ -619,7 +621,7 @@ func (r *restoreReconciler) ensureDeletingStatus(ctx context.Context, restore *k
 	}
 
 	// Re-Set conditions to synchronize state
-	updated, err := newConditionUpdater(r.k8sClient).setConditions(ctx, restore)
+	updated, err := r.conditionUpdater.setConditions(ctx, restore)
 	if err != nil {
 		return restore, retryOnError(fmt.Errorf(
 			"failed to persist deleting status of restore %s: %w",
@@ -633,72 +635,130 @@ func (r *restoreReconciler) ensureDeletingStatus(ctx context.Context, restore *k
 	return updated, retryAfter(r.requeueDelay)
 }
 
-// ensureProviderRestoreDeleted removes the provider child before the parent is allowed to disappear.
-// It only deletes an owned child, except for restores migrated from the legacy status model whose
-// children predate owner references. A foreign namesake is left untouched and does not wedge deletion
-// of the parent. An accepted child deletion is verified by a later reconciliation before continuing.
+// ensureProviderRestoreDeleted removes any provider children (units or legacy) before the parent is allowed to disappear.
+// It only deletes owned children, except for restores migrated from the legacy status model whose
+// children predate owner references. Foreign restores are left untouched and do not block deletion.
+// An accepted child deletion is verified by a later reconciliation before continuing.
 func (r *restoreReconciler) ensureProviderRestoreDeleted(ctx context.Context, restore *k8sv1.Restore) (*k8sv1.Restore, stageOutcome) {
-	// Check if provider (velero for now) Restore exists
-	child, err := velero.GetLegacyRestore(ctx, r.k8sClient, restore)
+	outcome, shouldReturn := r.deleteUnitRestores(ctx, restore)
+	if shouldReturn {
+		return restore, outcome
+	}
+
+	outcome, shouldReturn = r.deleteLegacyRestore(ctx, restore)
+	if shouldReturn {
+		return restore, outcome
+	}
+
+	return restore, next()
+}
+
+func (r *restoreReconciler) deleteUnitRestores(ctx context.Context, restore *k8sv1.Restore) (stageOutcome, bool) {
+	childList := &velerov1.RestoreList{}
+	err := r.k8sClient.List(ctx, childList, client.InNamespace(restore.Namespace), client.MatchingLabels{k8sv1.RestoreSourceNameLabelKey: k8sv1.GetTruncatedName(restore.Name)})
 	if err != nil {
-		// notfound is not an error - child would be nil in this case
-		return restore, retryOnError(fmt.Errorf(
-			"failed to get provider restore of restore %s: %w",
+		return retryOnError(fmt.Errorf(
+			"failed to list provider restores of restore %s: %w",
 			restore.Name,
 			err,
-		))
+		)), true
+	}
+
+	done := true
+	var errs []error
+	for _, child := range childList.Items {
+		if !velero.IsOwnedRestore(restore, &child) {
+			continue
+		}
+
+		done = false
+		if child.DeletionTimestamp != nil && !child.DeletionTimestamp.IsZero() {
+			continue
+		}
+
+		err := r.k8sClient.Delete(ctx, &child)
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	if len(errs) > 0 {
+		return retryOnError(fmt.Errorf(
+			"failed to delete provider restore(s) of restore %s: %w",
+			restore.Name,
+			errors.Join(errs...),
+		)), true
+	}
+
+	if done {
+		return stageOutcome{}, false
+	}
+
+	logging.Debug(ctx, "Retrying restore reconciliation", "reason", "the deletion of the provider restores is still in progress", "restore", restore.Name)
+	return retryAfter(r.requeueDelay), true
+}
+
+func (r *restoreReconciler) deleteLegacyRestore(ctx context.Context, restore *k8sv1.Restore) (stageOutcome, bool) {
+	// Check if provider (velero for now) Restore exists
+	legacyChild, err := velero.GetLegacyRestore(ctx, r.k8sClient, restore)
+	if err != nil {
+		// notfound is not an error - child would be nil in this case
+		return retryOnError(fmt.Errorf(
+			"failed to get legacy provider restore of restore %s: %w",
+			restore.Name,
+			err,
+		)), true
 	}
 
 	// The provider restore is already deleted
-	if child == nil {
-		return restore, next()
+	if legacyChild == nil {
+		return stageOutcome{}, false
 	}
 
 	successfulCondition := effectiveSuccessfulCondition(restore)
-	isLegacyRestore := successfulCondition != nil &&
+	hasLegacyStatus := successfulCondition != nil &&
 		successfulCondition.Reason == ReasonMigratedFromLegacyStatus
 
 	// check if provider restore is owned by own restore
-	if !velero.IsOwnedRestore(restore, child) && !isLegacyRestore {
+	if !velero.IsOwnedRestore(restore, legacyChild) && !hasLegacyStatus {
 		message := fmt.Sprintf(
 			"Leaving provider restore [%s] untouched because it is not owned by this restore. "+
 				"Remove it manually if it is not needed.",
-			child.Name,
+			legacyChild.Name,
 		)
 
 		logging.Info(ctx, message)
 		r.recorder.Eventf(
-			restore, child,
+			restore, legacyChild,
 			corev1.EventTypeWarning,
 			k8sv1.DeleteEventReason, actionDeleteProviderRestore,
 			message,
 		)
 
 		// the foreign child does not prevent deletion of parent
-		return restore, next()
+		return stageOutcome{}, false
 	}
 
 	// if the child is still deleting, we have to wait (requeue)
-	if child.DeletionTimestamp != nil && !child.DeletionTimestamp.IsZero() {
+	if legacyChild.DeletionTimestamp != nil && !legacyChild.DeletionTimestamp.IsZero() {
 		logging.Debug(ctx, "Retrying restore reconciliation", "reason", "the provider restore deletion is still in progress")
-		return restore, retryAfter(r.requeueDelay)
+		return retryAfter(r.requeueDelay), true
 	}
 
 	// trigger actual provider restore deletion
-	if err := velero.DeleteRestore(ctx, r.k8sClient, child); err != nil {
-		return restore, retryOnError(fmt.Errorf(
+	if err := velero.DeleteRestore(ctx, r.k8sClient, legacyChild); err != nil {
+		return retryOnError(fmt.Errorf(
 			"failed to delete provider restore of restore %s: %w",
 			restore.Name,
 			err,
-		))
+		)), true
 	}
 
-	logging.Info(ctx, "requested the deletion of the velero restore", "veleroRestore", child.Name)
+	logging.Info(ctx, "requested the deletion of the velero restore", "veleroRestore", legacyChild.Name)
 	// Delete only acknowledges acceptance of the deletion request. Only a subsequent
 	// Get can determine whether the child has actually been removed.
 	logging.Debug(ctx, "Retrying restore reconciliation", "reason", "the provider restore deletion was requested")
-	return restore, retryAfter(r.requeueDelay)
-
+	return retryAfter(r.requeueDelay), true
 }
 
 // ensureDeletionFinalized releases the parent after every preceding deletion stage converged. Removing
