@@ -27,8 +27,8 @@ func unitChildInPhase(parent *k8sv1.Restore, unit k8sv1.UnitIdentifier, phase ve
 func newUnitRestoreReconciler(t *testing.T, k8sClient k8sClient, recorder eventRecorder, restore *k8sv1.Restore) *restoreReconciler {
 	t.Helper()
 
-	collectorMock := newMockRestoreStateCollector(t)
-	collectorMock.EXPECT().Collect(testCtx, restore).Return(globalConfigAndLdapUnits(), nil)
+	collectorMock := newMockStateCollector(t)
+	collectorMock.EXPECT().Collect(t.Context(), restore).Return(globalConfigAndLdapUnits(), nil)
 	reconciler := NewRestoreReconciler(k8sClient, recorder, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
 	reconciler.stateCollector = collectorMock
 
@@ -92,12 +92,12 @@ func TestProviderRestoreStageRestoresTheUnitsOneAfterAnother(t *testing.T) {
 			k8sClient := newTestClientWithParent(t, interceptor.Funcs{}, restore, tt.children(restore)...)
 			reconciler := newUnitRestoreReconciler(t, k8sClient, expectProviderRestoreStart(t, 1), restore)
 
-			_, outcome := reconciler.ensureProviderRestore(testCtx, restore)
+			_, outcome := reconciler.ensureProviderRestore(t.Context(), restore)
 
 			assert.Equal(t, retryAfter(defaultRequeueDelay), outcome)
 			assert.Equal(t, tt.wantChildren, childNames(t, k8sClient))
 			created := &velerov1.Restore{}
-			require.NoError(t, k8sClient.Get(testCtx, client.ObjectKey{Namespace: testNamespace, Name: tt.wantCreated}, created))
+			require.NoError(t, k8sClient.Get(t.Context(), client.ObjectKey{Namespace: testNamespace, Name: tt.wantCreated}, created))
 			assert.Equal(t, tt.wantBackup, created.Spec.BackupName)
 		})
 	}
@@ -137,7 +137,7 @@ func TestProviderRestoreStageCreatesNoChildWhenNoUnitIsDue(t *testing.T) {
 			k8sClient := newTestClientWithParent(t, interceptor.Funcs{}, restore, children...)
 			reconciler := newUnitRestoreReconciler(t, k8sClient, nil, restore)
 
-			_, outcome := reconciler.ensureProviderRestore(testCtx, restore)
+			_, outcome := reconciler.ensureProviderRestore(t.Context(), restore)
 
 			assert.Equal(t, next(), outcome)
 			assert.Len(t, childNames(t, k8sClient), len(children))
@@ -152,7 +152,7 @@ func TestProviderRestoreStageSkipsExcludedUnits(t *testing.T) {
 	k8sClient := newTestClientWithParent(t, interceptor.Funcs{}, restore)
 	reconciler := newUnitRestoreReconciler(t, k8sClient, expectProviderRestoreStart(t, 1), restore)
 
-	_, outcome := reconciler.ensureProviderRestore(testCtx, restore)
+	_, outcome := reconciler.ensureProviderRestore(t.Context(), restore)
 
 	assert.Equal(t, retryAfter(defaultRequeueDelay), outcome)
 	// global config was skipped
@@ -161,12 +161,12 @@ func TestProviderRestoreStageSkipsExcludedUnits(t *testing.T) {
 
 func TestProviderRestoreStageRetriesAFailedBackupCollection(t *testing.T) {
 	restore := startableRestore()
-	collectorMock := newMockRestoreStateCollector(t)
-	collectorMock.EXPECT().Collect(testCtx, restore).Return(state.RestoreState{}, assert.AnError)
+	collectorMock := newMockStateCollector(t)
+	collectorMock.EXPECT().Collect(t.Context(), restore).Return(state.RestoreState{}, assert.AnError)
 	k8sClient := newTestClientWithParent(t, interceptor.Funcs{}, restore)
 	reconciler := &restoreReconciler{k8sClient: k8sClient, stateCollector: collectorMock}
 
-	_, outcome := reconciler.ensureProviderRestore(testCtx, restore)
+	_, outcome := reconciler.ensureProviderRestore(t.Context(), restore)
 
 	require.ErrorIs(t, outcome.err, assert.AnError)
 	assert.ErrorContains(t, outcome.err, "failed to collect the backup of restore test-restore")
@@ -177,7 +177,7 @@ func childNames(t *testing.T, k8sClient client.Client) []string {
 	t.Helper()
 
 	children := &velerov1.RestoreList{}
-	require.NoError(t, k8sClient.List(testCtx, children))
+	require.NoError(t, k8sClient.List(t.Context(), children))
 	var names []string
 	for _, child := range children.Items {
 		names = append(names, child.Name)
