@@ -10,10 +10,6 @@ data:
           groupResource: dogus.k8s.cloudogu.com
           namespaces:
             - {{ .Release.Namespace }}
-        patches:
-          - operation: add
-            path: "/metadata/annotations"
-            value: "{}"
-          - operation: add
-            path: "/metadata/annotations/wasRestored"
-            value: "yes"
+        mergePatches:
+          - patchData: |
+              {"metadata":{"annotations":{"wasRestored":"yes"}}}
