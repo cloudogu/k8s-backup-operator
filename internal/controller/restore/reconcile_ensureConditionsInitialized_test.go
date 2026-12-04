@@ -3,10 +3,10 @@ package restore
 import (
 	"testing"
 
+	backupApply "github.com/cloudogu/k8s-backup-lib/applyconfiguration/api/v1"
 	"github.com/cloudogu/k8s-backup-operator/internal/conditions"
 
 	k8sv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
-	"github.com/cloudogu/k8s-backup-operator/internal/provider/velero"
 	"github.com/cloudogu/k8s-registry-lib/repository"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -46,7 +46,8 @@ func TestTheFirstReconcileOfANewRestoreInitializesAllWorkflowConditions(t *testi
 	require.NoError(t, errs[1])
 	assert.Equal(t, ctrl.Result{RequeueAfter: defaultRequeueDelay}, results[0], "the initializing write must end the reconciliation")
 	assert.Equal(t, ctrl.Result{RequeueAfter: defaultRequeueDelay}, results[1], "the second reconciliation belongs to the metadata stage")
-	assert.Equal(t, []recordedClientAction{statusUpdateOf(restore), updateOf(restore)}, fixture.clientActions.snapshot(),
+	expectedApplyConfiguration := backupApply.Restore(restore.Name, restore.Namespace).WithLabels(restoreLabels()).WithFinalizers(k8sv1.RestoreFinalizer)
+	assert.Equal(t, []recordedClientAction{statusUpdateOf(restore), restoreApplyOf(*expectedApplyConfiguration)}, fixture.clientActions.snapshot(),
 		"the conditions must be initialized in one write, before the metadata and only once")
 
 	stored := &k8sv1.Restore{}
@@ -99,13 +100,13 @@ func TestARestoreInterruptedAtAnUnknownOutcomeContinues(t *testing.T) {
 		reconciler.maintenanceModeSwitch = maintenanceMock
 		return reconciler.Reconcile
 	}
-	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, factory, restore)
+	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, factory, restore, usableSourceBackup())
 
 	results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
 
 	require.NoError(t, errs[0])
 	assert.Equal(t, ctrl.Result{RequeueAfter: defaultRequeueDelay}, results[0])
-	assert.Equal(t, []recordedClientAction{createOf(velero.BuildRestore(restore))}, fixture.clientActions.snapshot(),
+	assert.Equal(t, []recordedClientAction{createOf(ownedChild(restore, testLegacyUnit))}, fixture.clientActions.snapshot(),
 		"the restore must continue with the provider restore instead of being written again")
 }
 
