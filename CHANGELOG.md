@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.5.2] - 2026-12-04
+
 ### Added
 - [#201] Add `spec.options.ignoreGlobalConfig` to `Restore` resources. Set it to `true` to preserve the
   target instance's global ConfigMap during cleanup and skip the global ConfigMap from the backup during restore.
