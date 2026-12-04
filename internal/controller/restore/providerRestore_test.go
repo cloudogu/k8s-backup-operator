@@ -131,8 +131,8 @@ func TestAConflictingChildFoundWhenStartingTheRestoreIsTerminal(t *testing.T) {
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonProviderRestoreRunning, actionCreateProviderRestore, "Start provider restore process").Once()
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), (*velerov1.Restore)(nil), corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCreateProviderRestore, mock.Anything).Return()
 
-	collectorMock := newMockRestoreStateCollector(t)
-	collectorMock.EXPECT().Collect(testCtx, restore).
+	collectorMock := newMockStateCollector(t)
+	collectorMock.EXPECT().Collect(t.Context(), restore).
 		Return(state.RestoreState{Kind: state.KindLegacy, Units: []state.UnitBackup{{UnitIdentifier: testLegacyUnit}}}, nil)
 	reconciler := &restoreReconciler{
 		namespace: testNamespace,
