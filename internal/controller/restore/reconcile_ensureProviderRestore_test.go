@@ -27,7 +27,7 @@ func unitChildInPhase(parent *k8sv1.Restore, unit k8sv1.UnitIdentifier, phase ve
 func newUnitRestoreReconciler(t *testing.T, k8sClient k8sClient, recorder eventRecorder, restore *k8sv1.Restore) *restoreReconciler {
 	t.Helper()
 
-	collectorMock := newMockRestoreStateCollector(t)
+	collectorMock := newMockStateCollector(t)
 	collectorMock.EXPECT().Collect(testCtx, restore).Return(globalConfigAndLdapUnits(), nil)
 	reconciler := NewRestoreReconciler(k8sClient, recorder, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
 	reconciler.stateCollector = collectorMock
@@ -161,7 +161,7 @@ func TestProviderRestoreStageSkipsExcludedUnits(t *testing.T) {
 
 func TestProviderRestoreStageRetriesAFailedBackupCollection(t *testing.T) {
 	restore := startableRestore()
-	collectorMock := newMockRestoreStateCollector(t)
+	collectorMock := newMockStateCollector(t)
 	collectorMock.EXPECT().Collect(testCtx, restore).Return(state.RestoreState{}, assert.AnError)
 	k8sClient := newTestClientWithParent(t, interceptor.Funcs{}, restore)
 	reconciler := &restoreReconciler{k8sClient: k8sClient, stateCollector: collectorMock}

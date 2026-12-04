@@ -1,10 +1,12 @@
 package restore
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
@@ -14,8 +16,8 @@ import (
 
 func restoreWith(legacyStatus string, conditions ...metav1.Condition) *backupv1.Restore {
 	return &backupv1.Restore{
-		ObjectMeta: metav1.ObjectMeta{Name: testRestore, Namespace: testNamespace},
-		Status:     backupv1.RestoreStatus{Status: legacyStatus, Conditions: conditions},
+		Name: testRestore, Namespace: testNamespace,
+		Status: backupv1.RestoreStatus{Status: legacyStatus, Conditions: conditions},
 	}
 }
 
@@ -239,26 +241,37 @@ func TestIsTerminalKeepsExistingTerminalLegacyRestoresOutOfNewWork(t *testing.T)
 	}
 }
 
+// completionInPhases observes one provider restore per given phase, named after its position.
+func completionInPhases(phases ...velerov1.RestorePhase) velero.RestoreCompletion {
+	var completion velero.RestoreCompletion
+	for i, phase := range phases {
+		completion.Observe(fmt.Sprintf("unit-%d", i), &velerov1.Restore{Status: velerov1.RestoreStatus{Phase: phase}})
+	}
+	return completion
+}
+
 func TestObserveProviderRestoreStateMapsEveryState(t *testing.T) {
 	tests := []struct {
-		state      velero.RestoreObservation
+		name       string
+		completion velero.RestoreCompletion
 		wantStatus metav1.ConditionStatus
 		wantReason string
 	}{
-		{state: velero.RestorePending, wantStatus: metav1.ConditionUnknown, wantReason: ReasonProviderRestorePending},
-		{state: velero.RestoreRunning, wantStatus: metav1.ConditionUnknown, wantReason: ReasonProviderRestoreRunning},
-		{state: velero.RestoreSucceeded, wantStatus: metav1.ConditionTrue, wantReason: ReasonProviderRestoreCompleted},
-		{state: velero.RestoreFailed, wantStatus: metav1.ConditionFalse, wantReason: ReasonProviderRestoreFailed},
-		{state: velero.RestoreUnknown, wantStatus: metav1.ConditionUnknown, wantReason: ReasonProviderRestoreStateUnknown},
-		{state: velero.RestoreObservation("SomeStateNobodyDefined"), wantStatus: metav1.ConditionUnknown, wantReason: ReasonProviderRestoreStateUnknown},
+		{name: "pending", completion: completionInPhases(velerov1.RestorePhaseNew), wantStatus: metav1.ConditionUnknown, wantReason: ReasonProviderRestorePending},
+		{name: "running", completion: completionInPhases(velerov1.RestorePhaseInProgress, velerov1.RestorePhaseCompleted, velerov1.RestorePhaseFailed, velerov1.RestorePhaseNew), wantStatus: metav1.ConditionUnknown, wantReason: ReasonProviderRestoreRunning},
+		{name: "succeeded", completion: completionInPhases(velerov1.RestorePhaseCompleted), wantStatus: metav1.ConditionTrue, wantReason: ReasonProviderRestoreCompleted},
+		{name: "failed", completion: completionInPhases(velerov1.RestorePhaseFailed, velerov1.RestorePhaseCompleted), wantStatus: metav1.ConditionFalse, wantReason: ReasonProviderRestoreFailed},
+		{name: "unknown", completion: completionInPhases("unknownVeleroPhase"), wantStatus: metav1.ConditionUnknown, wantReason: ReasonProviderRestoreStateUnknown},
+		{name: "nothing observed", completion: velero.RestoreCompletion{}, wantStatus: metav1.ConditionUnknown, wantReason: ReasonProviderRestoreStateUnknown},
 	}
 
 	for _, test := range tests {
-		t.Run(string(test.state), func(t *testing.T) {
-			status, reason := observeProviderRestoreState(test.state)
+		t.Run(test.name, func(t *testing.T) {
+			status, reason, message := observeProviderRestoreState(test.completion)
 
 			assert.Equal(t, test.wantStatus, status)
 			assert.Equal(t, test.wantReason, reason)
+			assert.Equal(t, test.completion.Message(), message)
 		})
 	}
 }
@@ -266,10 +279,10 @@ func TestObserveProviderRestoreStateMapsEveryState(t *testing.T) {
 // A state the operator cannot interpret must never look like an outcome, because terminality is
 // derived from the condition status.
 func TestObserveProviderRestoreStateNeverReportsAnUnknownStateAsAnOutcome(t *testing.T) {
-	for _, state := range []velero.RestoreObservation{velero.RestoreUnknown, "", "Deleting", "succeeded"} {
-		status, _ := observeProviderRestoreState(state)
+	for _, phase := range []velerov1.RestorePhase{"Deleting", "succeeded"} {
+		status, _, _ := observeProviderRestoreState(completionInPhases(velerov1.RestorePhaseCompleted, phase))
 
-		assert.Equal(t, metav1.ConditionUnknown, status, "state %q must not be reported as an outcome", state)
+		assert.Equal(t, metav1.ConditionUnknown, status, "phase %q must not be reported as an outcome", phase)
 	}
 }
 
