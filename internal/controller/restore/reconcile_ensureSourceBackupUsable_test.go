@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
-	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
+	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -27,7 +27,7 @@ func newSourceBackupGateFactory(t *testing.T, recorder eventRecorder) reconcileF
 
 	return func(fakeClient client.WithWatch) reconcileFunction {
 		reconciler := NewRestoreReconciler(fakeClient, recorder, testNamespace, newMockCleanupManager(t), newMockScaleManager(t),
-			requeueAfterTest, testBackupStorage, testProviderDeployment)
+			newMockSareProtector(t), requeueAfterTest, testBackupStorage, testProviderDeployment)
 		reconciler.maintenanceModeSwitch = newMockMaintenanceModeSwitch(t)
 
 		return reconciler.Reconcile
@@ -136,10 +136,12 @@ func TestARestorableSourceBackupLetsThePreparationRun(t *testing.T) {
 	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
 	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
+	sareProtectorMock := newMockSareProtector(t)
+	sareProtectorMock.EXPECT().ProtectSARE(t.Context(), mock.Anything, mock.Anything).Return(nil).Once()
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
 		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, cleanupMock, scaleMock,
-			requeueAfterTest, testBackupStorage, testProviderDeployment)
+			sareProtectorMock, requeueAfterTest, testBackupStorage, testProviderDeployment)
 		reconciler.maintenanceModeSwitch = maintenanceMock
 
 		return reconciler.Reconcile
@@ -164,7 +166,7 @@ func TestAnAlreadyPreparedRestoreIsNotFailedByAMissingSourceBackup(t *testing.T)
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
 		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, newMockCleanupManager(t), newMockScaleManager(t),
-			requeueAfterTest, testBackupStorage, testProviderDeployment)
+			newMockSareProtector(t), requeueAfterTest, testBackupStorage, testProviderDeployment)
 		reconciler.maintenanceModeSwitch = maintenanceMock
 
 		return reconciler.Reconcile

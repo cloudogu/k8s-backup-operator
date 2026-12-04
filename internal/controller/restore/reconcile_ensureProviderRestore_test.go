@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
+	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -29,7 +29,7 @@ func newUnitRestoreReconciler(t *testing.T, k8sClient k8sClient, recorder eventR
 
 	collectorMock := newMockStateCollector(t)
 	collectorMock.EXPECT().Collect(t.Context(), restore).Return(globalConfigAndLdapUnits(), nil)
-	reconciler := NewRestoreReconciler(k8sClient, recorder, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
+	reconciler := NewRestoreReconciler(k8sClient, recorder, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
 	reconciler.stateCollector = collectorMock
 
 	return reconciler

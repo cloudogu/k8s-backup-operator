@@ -11,7 +11,7 @@ import (
 	"github.com/cloudogu/k8s-backup-operator/internal/metrics"
 	"github.com/cloudogu/k8s-backup-operator/internal/provider/velero"
 	"github.com/cloudogu/k8s-registry-lib/repository"
-	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
+	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -58,6 +58,7 @@ func NewRestoreReconciler(
 	namespace string,
 	cleanup cleanupManager,
 	scaleManager scaleManager,
+	sareProtector sareProtector,
 	requeueDelay time.Duration,
 	backupStorageName string,
 	providerDeploymentName string,
@@ -68,6 +69,7 @@ func NewRestoreReconciler(
 		namespace:              namespace,
 		cleanup:                cleanup,
 		scaleManager:           scaleManager,
+		sareProtector:          sareProtector,
 		maintenanceModeSwitch:  repository.NewMaintenanceModeAdapter("k8s-backup-operator", k8sClient, namespace),
 		stateCollector:         state.NewCollector(k8sClient),
 		requeueDelay:           requeueDelay,
@@ -83,6 +85,7 @@ type restoreReconciler struct {
 	namespace              string
 	cleanup                cleanupManager
 	scaleManager           scaleManager
+	sareProtector          sareProtector
 	maintenanceModeSwitch  maintenanceModeSwitch
 	requeueDelay           time.Duration
 	backupStorageName      string
@@ -380,6 +383,14 @@ func (r *restoreReconciler) ensurePreparation(ctx context.Context, restore *k8sv
 	}
 	logging.Info(ctx, "collected restore state")
 
+	_, restoredV3Dogus := restoreState.RestoredDogus(restore.Spec)
+	restoredComponents := restoreState.RestoredComponents(restore.Spec)
+
+	err = r.sareProtector.ProtectSARE(ctx, restoredV3Dogus, restoredComponents)
+	if err != nil {
+		return r.reportFailedPreparation(ctx, restore, fmt.Errorf("failed to protect SAREs: %w", err))
+	}
+
 	var cleanupDone bool
 	if cleanupDone, err = r.cleanup.Cleanup(ctx, restoreState, restore.Spec); err != nil {
 		r.recorder.Eventf(restore, nil, corev1.EventTypeWarning, ReasonCleanupFailed, actionPrepareRestore, "Cleanup before restore failed")
@@ -387,8 +398,6 @@ func (r *restoreReconciler) ensurePreparation(ctx context.Context, restore *k8sv
 	}
 
 	// We do scale-down after cleanup to avoid drift-detection in the dogu operator scaling the resources up again.
-	_, restoredV3Dogus := restoreState.RestoredDogus(restore.Spec)
-	restoredComponents := restoreState.RestoredComponents(restore.Spec)
 	if err := r.scaleManager.ScaleDown(ctx, restoredV3Dogus, restoredComponents); err != nil {
 		return r.reportFailedPreparation(ctx, restore, fmt.Errorf("failed to scale down workloads before restore: %w", err))
 	}

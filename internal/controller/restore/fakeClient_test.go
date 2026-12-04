@@ -6,9 +6,10 @@ import (
 	"testing"
 
 	"github.com/cloudogu/k8s-backup-operator/internal/leases"
+	serviceaccountv2 "github.com/cloudogu/k8s-serviceaccount-lib/v2/api/v2"
 
 	"github.com/stretchr/testify/require"
-	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
+	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -107,6 +108,7 @@ func newTestClient(t *testing.T, funcs interceptor.Funcs, objects ...client.Obje
 	require.NoError(t, coordinationv1.AddToScheme(testScheme))
 	require.NoError(t, appsv1.AddToScheme(testScheme))
 	require.NoError(t, corev1.AddToScheme(testScheme))
+	require.NoError(t, serviceaccountv2.AddToScheme(testScheme))
 
 	return fake.NewClientBuilder().
 		WithScheme(testScheme).

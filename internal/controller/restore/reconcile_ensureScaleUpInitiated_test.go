@@ -22,7 +22,7 @@ func TestScaleUpInitiationPersistsItsProgressAndRequeues(t *testing.T) {
 	scaleMock.EXPECT().ScaleUp(t.Context()).Return(nil).Once()
 	writes := &clientWrites{}
 	testClient := newTestClientWithParent(t, writes.interceptor(), restore)
-	reconciler := NewRestoreReconciler(testClient, nil, testNamespace, nil, scaleMock, requeueAfterTest, testBackupStorage, testProviderDeployment)
+	reconciler := NewRestoreReconciler(testClient, nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
 
 	updated, outcome := reconciler.ensureScaleUpInitiated(t.Context(), restore)
 
@@ -53,6 +53,7 @@ func TestScaleUpInitiationIsEnsuredAgainBeforeProceeding(t *testing.T) {
 		testNamespace,
 		nil,
 		scaleMock,
+		nil,
 		requeueAfterTest, testBackupStorage, testProviderDeployment,
 	)
 
@@ -70,7 +71,7 @@ func TestScaleUpInitiationDoesNotResetFinalizedRecoveryProgress(t *testing.T) {
 	scaleMock.EXPECT().ScaleUp(t.Context()).Return(nil).Once()
 	writes := &clientWrites{}
 	reconciler := NewRestoreReconciler(
-		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, scaleMock, requeueAfterTest, testBackupStorage, testProviderDeployment,
+		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
 	)
 
 	_, outcome := reconciler.ensureScaleUpInitiated(t.Context(), restore)
@@ -102,7 +103,7 @@ func TestFailedScaleUpInitiationReportsRecoveryFalseAndRetries(t *testing.T) {
 		"failed to initiate workload scale-up after restore: assert.AnError general error for testing",
 	).Return()
 	testClient := newTestClientWithParent(t, interceptor.Funcs{}, restore)
-	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, scaleMock, requeueAfterTest, testBackupStorage, testProviderDeployment)
+	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
 
 	_, outcome := reconciler.ensureScaleUpInitiated(t.Context(), restore)
 
@@ -124,6 +125,7 @@ func TestUnpersistableScaleUpInitiationIsRetried(t *testing.T) {
 		testNamespace,
 		nil,
 		scaleMock,
+		nil,
 		requeueAfterTest, testBackupStorage, testProviderDeployment,
 	)
 

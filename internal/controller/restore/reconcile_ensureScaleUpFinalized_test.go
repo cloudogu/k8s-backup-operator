@@ -20,7 +20,7 @@ func TestScaleUpFinalizationPersistsItsProgressAndRequeues(t *testing.T) {
 	scaleMock.EXPECT().FinalizeScaleUp(t.Context()).Return(nil).Once()
 	writes := &clientWrites{}
 	testClient := newTestClientWithParent(t, writes.interceptor(), restore)
-	reconciler := NewRestoreReconciler(testClient, nil, testNamespace, nil, scaleMock, requeueAfterTest, testBackupStorage, testProviderDeployment)
+	reconciler := NewRestoreReconciler(testClient, nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
 
 	updated, outcome := reconciler.ensureScaleUpFinalized(t.Context(), restore)
 
@@ -39,7 +39,7 @@ func TestScaleUpFinalizationIsEnsuredAgainBeforeProceeding(t *testing.T) {
 	scaleMock.EXPECT().FinalizeScaleUp(t.Context()).Return(nil).Once()
 	writes := &clientWrites{}
 	reconciler := NewRestoreReconciler(
-		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, scaleMock, requeueAfterTest, testBackupStorage, testProviderDeployment,
+		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
 	)
 
 	updated, outcome := reconciler.ensureScaleUpFinalized(t.Context(), restore)
@@ -72,7 +72,7 @@ func TestFailedScaleUpFinalizationReportsRecoveryFalseAndRetries(t *testing.T) {
 		"failed to finalize workload scale-up after restore: assert.AnError general error for testing",
 	).Return()
 	testClient := newTestClientWithParent(t, interceptor.Funcs{}, restore)
-	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, scaleMock, requeueAfterTest, testBackupStorage, testProviderDeployment)
+	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
 
 	_, outcome := reconciler.ensureScaleUpFinalized(t.Context(), restore)
 
@@ -89,7 +89,7 @@ func TestUnpersistableScaleUpFinalizationIsRetried(t *testing.T) {
 	scaleMock.EXPECT().FinalizeScaleUp(t.Context()).Return(nil).Once()
 	reconciler := NewRestoreReconciler(
 		newTestClientWithParent(t, failingStatusUpdate(assert.AnError), restore),
-		nil, testNamespace, nil, scaleMock, requeueAfterTest, testBackupStorage, testProviderDeployment,
+		nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
 	)
 
 	_, outcome := reconciler.ensureScaleUpFinalized(t.Context(), restore)
