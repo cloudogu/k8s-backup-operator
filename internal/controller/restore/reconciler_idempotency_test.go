@@ -107,8 +107,8 @@ func TestTheWorkflowRunsToSuccessOneStagePerReconciliationWithoutBlocking(t *tes
 	scaleMock.EXPECT().FinalizeScaleUp(t.Context()).Return(nil).Times(3)
 
 	recorderMock := newMockEventRecorder(t)
-	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), matchesVeleroRestoreNamed(testRestore), corev1.EventTypeNormal, backupv1.CreateEventReason,
-		actionCompleteProviderRestore, "Successfully completed the provider restore [%s]", []any{testRestore}).Return()
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, backupv1.CreateEventReason,
+		actionCompleteProviderRestore, "%s", []any{`Successfully completed the restore of the backup "test-backup".`}).Return()
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonRestoreCompleted, actionCompleteRestore, "Restore successful").Return()
 	recorderMock.EXPECT().Eventf(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Maybe()
 

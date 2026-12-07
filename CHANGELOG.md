@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [#188] Check unit backups too when deleting orphaned cloudogu backups.
   - [#193] Wait for unit backups to be completed and write status & conditions
   - [#206] Collect the restore state before the cleanup and only clean up the dogus and components that are restored.
+  - [#215] Wait for restore completion with units.
 
 ## [v3.5.1] - 2026-09-22
 ### Changed

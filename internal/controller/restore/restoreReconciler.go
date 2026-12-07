@@ -512,34 +512,39 @@ func (r *restoreReconciler) startProviderRestore(ctx context.Context, restore *k
 	return restore, retryAfter(r.requeueDelay)
 }
 
-// ensureProviderCompletion observes the owned provider restore without blocking. If the restore is not
-// terminated yet, stop reconciliation and wait for next change on the child resource.
-// Only a provider success continues the workflow; a failure is terminal.
+// ensureProviderCompletion observes the provider restores of all units without blocking. The units are
+// restored one after another, so a provider restore that does not exist yet has not been started and
+// counts as pending. As long as the restores are not terminated, stop reconciliation and wait for the
+// next change on a child resource. Only the success of all provider restores continues the workflow; a
+// failure of any of them is terminal once all of them terminated.
 func (r *restoreReconciler) ensureProviderCompletion(ctx context.Context, restore *k8sv1.Restore) (*k8sv1.Restore, stageOutcome) {
 	if meta.IsStatusConditionTrue(restore.Status.Conditions, k8sv1.ConditionProviderSucceeded) {
 		return restore, next()
 	}
 
-	child, err := velero.GetLegacyRestore(ctx, r.k8sClient, restore)
+	restoreState, err := r.stateCollector.Collect(ctx, restore)
 	if err != nil {
-		return restore, retryOnError(fmt.Errorf("failed to read the provider restore of restore %s: %w", restore.Name, err))
-	}
-	if child == nil {
-		// The child vanished between the stages. There is nothing to observe, and the next
-		// reconciliation lets the provider restore stage create it again.
-		logging.Debug(ctx, "Retrying restore reconciliation", "reason", "the provider restore child disappeared and must be recreated")
-		return restore, retryAfter(r.requeueDelay)
+		return restore, retryOnError(fmt.Errorf("failed to collect the backup state of restore %s: %w", restore.Name, err))
 	}
 
-	status, reason := observeProviderRestoreState(velero.ObserveRestorePhase(child.Status.Phase))
+	var completion velero.RestoreCompletion
+	for _, unit := range restoreState.UnitsToRestore(restore.Spec) {
+		name := state.ProviderRestoreName(restore.Name, unit.UnitIdentifier)
+		child, err := velero.GetRestoreByName(ctx, r.k8sClient, restore.Namespace, name)
+		if err != nil {
+			return restore, retryOnError(fmt.Errorf("failed to read the provider restore of restore %s: %w", restore.Name, err))
+		}
+		completion.Observe(name, child)
+	}
+
+	status, reason, message := observeProviderRestoreState(completion)
 	if status == metav1.ConditionFalse {
-		return r.failOnProviderRestore(ctx, restore, child, reason)
+		return r.failOnProviderRestore(ctx, restore, message, reason)
 	}
 
-	message := fmt.Sprintf("The provider restore %q reports the phase %q.", child.Name, child.Status.Phase)
 	if status == metav1.ConditionTrue {
-		message = fmt.Sprintf("The provider restored the backup %q.", restore.Spec.BackupName)
-		r.recorder.Eventf(restore, child, corev1.EventTypeNormal, k8sv1.CreateEventReason, actionCompleteProviderRestore, "Successfully completed the provider restore [%s]", child.Name)
+		message = fmt.Sprintf("Successfully completed the restore of the backup %q.", restore.Spec.BackupName)
+		r.recorder.Eventf(restore, nil, corev1.EventTypeNormal, k8sv1.CreateEventReason, actionCompleteProviderRestore, "%s", message)
 	}
 
 	observation := metav1.Condition{
@@ -548,9 +553,8 @@ func (r *restoreReconciler) ensureProviderCompletion(ctx context.Context, restor
 		Reason:  reason,
 		Message: message,
 	}
-	// The reason and the message carry the observed phase, so a repeated observation of the same
-	// phase is not reported again. The child's events drive the next look, so the report follows the
-	// provider rather than a timer.
+	// The message carries the progress of every unit, so a changed state of any unit is reported once
+	// and a repeated observation of the same state is not reported again.
 	report := conditions.WillChange(restore.Status.Conditions, observation)
 	waited := conditions.ElapsedInCurrentStatus(restore.Status.Conditions, k8sv1.ConditionProviderSucceeded, time.Now())
 
@@ -563,9 +567,9 @@ func (r *restoreReconciler) ensureProviderCompletion(ctx context.Context, restor
 
 	if report {
 		if status == metav1.ConditionTrue {
-			logging.Info(ctx, "the velero restore succeeded", "phase", child.Status.Phase, "running for", conditions.FormatWaitDuration(waited))
+			logging.Info(ctx, "the velero restores succeeded", "running for", conditions.FormatWaitDuration(waited))
 		} else {
-			logging.Info(ctx, "waiting for the velero restore to complete", "phase", child.Status.Phase, "running for", conditions.FormatWaitDuration(waited))
+			logging.Info(ctx, "waiting for the velero restores to complete", "running for", conditions.FormatWaitDuration(waited))
 		}
 	}
 
@@ -575,16 +579,15 @@ func (r *restoreReconciler) ensureProviderCompletion(ctx context.Context, restor
 		return updated, retryAfter(r.requeueDelay)
 	}
 
-	logging.Debug(ctx, "Retrying restore reconciliation", "reason", "the provider restore has not completed yet")
+	logging.Debug(ctx, "Retrying restore reconciliation", "reason", "the provider restores have not completed yet")
 	return updated, retryAfter(providerObservationRecoveryDelay)
 }
 
 // failOnProviderRestore reports a terminally failed provider restore.
-func (r *restoreReconciler) failOnProviderRestore(ctx context.Context, restore *k8sv1.Restore, child *velerov1.Restore, reason string) (*k8sv1.Restore, stageOutcome) {
-	message := fmt.Sprintf("The provider restore %q failed terminally in the phase %q.", child.Name, child.Status.Phase)
-	r.recorder.Eventf(restore, child, corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCompleteProviderRestore, message)
+func (r *restoreReconciler) failOnProviderRestore(ctx context.Context, restore *k8sv1.Restore, message, reason string) (*k8sv1.Restore, stageOutcome) {
+	r.recorder.Eventf(restore, nil, corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCompleteProviderRestore, "%s", message)
 	// Velero failing the restore is an outcome of this stage rather than an operator error.
-	logging.Info(ctx, "the velero restore failed", "phase", child.Status.Phase)
+	logging.Info(ctx, "the velero restores failed", "message", message)
 
 	if err := r.maintenanceModeSwitch.Deactivate(ctx, false); err != nil {
 		logging.Error(ctx, err, "The maintenance mode could not be deactivated after a failed provider restore. Continuing anyways...")

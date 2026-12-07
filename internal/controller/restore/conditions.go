@@ -63,7 +63,7 @@ const (
 	ReasonRecoveryNotAttemptedAfterProviderFailure = "RecoveryNotAttemptedAfterProviderFailure"
 	// ReasonRestoreCompleted marks the successfully finished restore workflow.
 	ReasonRestoreCompleted = "RestoreCompleted"
-	// reasonRestoreStarted marks a started restore workflow.
+	// ReasonRestoreStarted marks a started restore workflow.
 	ReasonRestoreStarted = "RestoreStarted"
 	// ReasonMigratedFromLegacyStatus marks a condition that was not written by this workflow but
 	// derived from the deprecated scalar status of a Restore created by an older operator. The
@@ -84,8 +84,6 @@ const (
 	ReasonMaintenanceModeActivated = "MaintenanceModeActivated"
 	// ReasonMaintenanceModeDeactivated marks the successfully removed maintenance notice.
 	ReasonMaintenanceModeDeactivated = "MaintenanceModeDeactivated"
-	// ReasonUnitsFailed marks a restore with at least one failed unit restore.
-	ReasonUnitsFailed = "UnitsFailed"
 	// ReasonUnusableUnits marks a restore with a unit to restore whose provider backup is unusable, or with none left.
 	ReasonUnusableUnits = "UnusableUnits"
 	// ReasonInvalidExclusions marks a restore whose exclusions do not match its backup.
@@ -123,24 +121,26 @@ func reachedMilestone(conditionType string, reason string, message string) metav
 	}
 }
 
-// observeProviderRestoreState maps the state of the owned provider restore to the status and reason
-// of the tri-state ProviderSucceeded condition.
+// observeProviderRestoreState maps the aggregated state of the owned provider restores to the status,
+// reason and message of the ProviderSucceeded condition.
 //
 // Unknown means that the provider has not decided yet, so a state this operator does not know is
 // never reported as success or failure. Translating provider vocabulary into a state is the provider
 // package's job; this function only decides what the condition says about it.
-func observeProviderRestoreState(state velero.RestoreObservation) (metav1.ConditionStatus, string) {
-	switch state {
+func observeProviderRestoreState(completion velero.RestoreCompletion) (metav1.ConditionStatus, string, string) {
+	message := completion.Message()
+
+	switch completion.AggregatedObservation() {
 	case velero.RestorePending:
-		return metav1.ConditionUnknown, ReasonProviderRestorePending
+		return metav1.ConditionUnknown, ReasonProviderRestorePending, message
 	case velero.RestoreRunning:
-		return metav1.ConditionUnknown, ReasonProviderRestoreRunning
+		return metav1.ConditionUnknown, ReasonProviderRestoreRunning, message
 	case velero.RestoreSucceeded:
-		return metav1.ConditionTrue, ReasonProviderRestoreCompleted
+		return metav1.ConditionTrue, ReasonProviderRestoreCompleted, message
 	case velero.RestoreFailed:
-		return metav1.ConditionFalse, ReasonProviderRestoreFailed
+		return metav1.ConditionFalse, ReasonProviderRestoreFailed, message
 	default:
-		return metav1.ConditionUnknown, ReasonProviderRestoreStateUnknown
+		return metav1.ConditionUnknown, ReasonProviderRestoreStateUnknown, message
 	}
 }
 
