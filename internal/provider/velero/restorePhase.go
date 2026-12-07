@@ -114,7 +114,8 @@ func (rc *RestoreCompletion) Message() string {
 
 	counts := rc.counts()
 	message := strings.Builder{}
-	message.WriteString(fmt.Sprintf("%d of %d provider restores succeeded.", counts[RestoreSucceeded], len(rc.observations)))
+	// ignore the error because strings.Builder never returns an error on Write()
+	_, _ = fmt.Fprintf(&message, "%d of %d provider restores succeeded.", counts[RestoreSucceeded], len(rc.observations))
 
 	// fetch messages by restoreObservation
 	for _, observation := range unsuccessfulObservations {
@@ -130,7 +131,7 @@ func (rc *RestoreCompletion) Message() string {
 			}
 		}
 		if len(names) > 0 {
-			message.WriteString(fmt.Sprintf(" %s: %s.", observation, strings.Join(names, ", ")))
+			_, _ = fmt.Fprintf(&message, " %s: %s.", observation, strings.Join(names, ", "))
 		}
 	}
 
