@@ -380,17 +380,28 @@ func (r *restoreReconciler) ensurePreparation(ctx context.Context, restore *k8sv
 	}
 	logging.Info(ctx, "collected restore state")
 
-	if err := r.scaleManager.ScaleDown(ctx); err != nil {
-		return r.reportFailedPreparation(ctx, restore, fmt.Errorf("failed to scale down workloads before restore: %w", err))
-	}
-	logging.Info(ctx, "scaled down the workloads")
-
-	if err := r.cleanup.Cleanup(ctx, restoreState, restore.Spec); err != nil {
+	var cleanupDone bool
+	if cleanupDone, err = r.cleanup.Cleanup(ctx, restoreState, restore.Spec); err != nil {
 		r.recorder.Eventf(restore, nil, corev1.EventTypeWarning, ReasonCleanupFailed, actionPrepareRestore, "Cleanup before restore failed")
 		return r.reportFailedPreparation(ctx, restore, fmt.Errorf("failed to cleanup before restore: %w", err))
 	}
 
-	r.recorder.Eventf(restore, nil, corev1.EventTypeNormal, ReasonCleanupCompleted, actionPrepareRestore, "Cleanup before restore completed")
+	// We do scale-down after cleanup to avoid drift-detection in the dogu operator scaling the resources up again.
+	_, restoredV3Dogus := restoreState.RestoredDogus(restore.Spec)
+	restoredComponents := restoreState.RestoredComponents(restore.Spec)
+	if err := r.scaleManager.ScaleDown(ctx, restoredV3Dogus, restoredComponents); err != nil {
+		return r.reportFailedPreparation(ctx, restore, fmt.Errorf("failed to scale down workloads before restore: %w", err))
+	}
+	logging.Info(ctx, "scaled down the workloads")
+
+	// If a workload is annotated with helm.sh/resource-policy=keep, we need to scale down in order to delete the PVC.
+	// That's why we need this check after the scale-down.
+	if !cleanupDone {
+		logging.Debug(ctx, "Requeuing restore reconciliation", "reason", "the restore preparation is not yet done")
+		return restore, retryAfter(r.requeueDelay)
+	}
+
+	r.recorder.Eventf(restore, nil, corev1.EventTypeNormal, ReasonCleanupCompleted, actionPrepareRestore, "Cleanup and scale-down before restore completed")
 
 	updated, err := newConditionUpdater(r.k8sClient).setConditions(ctx, restore, metav1.Condition{
 		Type:    k8sv1.ConditionPrepared,

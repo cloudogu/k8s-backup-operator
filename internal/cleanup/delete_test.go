@@ -3,7 +3,6 @@ package cleanup
 import (
 	"context"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -104,7 +103,7 @@ func TestDefaultCleanupManager_deleteMatching(t *testing.T) {
 		sut := newTestManager(k8sClient)
 		var wg sync.WaitGroup
 
-		err := sut.deleteMatching(t.Context(), &wg, doguGVK, selector)
+		_, err := sut.deleteMatching(t.Context(), doguGVK, selector)
 
 		require.NoError(t, err)
 		assert.True(t, waitFor(&wg, time.Second))
@@ -122,7 +121,8 @@ func TestDefaultCleanupManager_deleteMatching(t *testing.T) {
 		}, newDogu("cas"))
 		var wg sync.WaitGroup
 
-		require.NoError(t, newTestManager(k8sClient).deleteMatching(t.Context(), &wg, doguGVK, selector))
+		_, err := newTestManager(k8sClient).deleteMatching(t.Context(), doguGVK, selector)
+		require.NoError(t, err)
 
 		require.NotNil(t, deleteOptions.PropagationPolicy)
 		assert.Equal(t, "Foreground", string(*deleteOptions.PropagationPolicy))
@@ -142,7 +142,7 @@ func TestDefaultCleanupManager_deleteMatching(t *testing.T) {
 		}, newDogu("cas"), newDogu("ldap"))
 		var wg sync.WaitGroup
 
-		err := newTestManager(k8sClient).deleteMatching(t.Context(), &wg, doguGVK, everything)
+		_, err := newTestManager(k8sClient).deleteMatching(t.Context(), doguGVK, everything)
 
 		require.NoError(t, err)
 		assert.True(t, waitFor(&wg, time.Second))
@@ -155,9 +155,8 @@ func TestDefaultCleanupManager_deleteMatching(t *testing.T) {
 				return assert.AnError
 			},
 		})
-		var wg sync.WaitGroup
 
-		err := newTestManager(k8sClient).deleteMatching(t.Context(), &wg, doguGVK, selector)
+		_, err := newTestManager(k8sClient).deleteMatching(t.Context(), doguGVK, selector)
 
 		assert.ErrorIs(t, err, assert.AnError)
 		assert.ErrorContains(t, err, "failed to list Dogu")
@@ -169,49 +168,10 @@ func TestDefaultCleanupManager_deleteMatching(t *testing.T) {
 				return assert.AnError
 			},
 		}, newDogu("cas"))
-		var wg sync.WaitGroup
 
-		err := newTestManager(k8sClient).deleteMatching(t.Context(), &wg, doguGVK, selector)
+		_, err := newTestManager(k8sClient).deleteMatching(t.Context(), doguGVK, selector)
 
 		assert.ErrorIs(t, err, assert.AnError)
 		assert.ErrorContains(t, err, "failed to delete Dogu \"cas\"")
-	})
-}
-
-func TestDefaultCleanupManager_waitForDeletion(t *testing.T) {
-	key := client.ObjectKey{Namespace: testNamespace, Name: "cas"}
-
-	t.Run("return when the resource is gone", func(t *testing.T) {
-		var gets atomic.Int32
-		k8sClient := newFakeClient(t, interceptor.Funcs{
-			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-				if gets.Add(1) < 3 {
-					// the resource is still there, then the client cannot reach the api server
-					if gets.Load() == 2 {
-						return assert.AnError
-					}
-					return nil
-				}
-				return c.Get(ctx, key, obj, opts...)
-			},
-		})
-		var wg sync.WaitGroup
-
-		wg.Go(func() { newTestManager(k8sClient).waitForDeletion(t.Context(), doguGVK, key) })
-
-		assert.True(t, waitFor(&wg, time.Second))
-		assert.Equal(t, int32(3), gets.Load())
-	})
-
-	t.Run("keep waiting while the resource exists until the context ends", func(t *testing.T) {
-		k8sClient := newFakeClient(t, interceptor.Funcs{}, newDogu("cas"))
-		ctx, cancel := context.WithCancel(t.Context())
-		var wg sync.WaitGroup
-
-		wg.Go(func() { newTestManager(k8sClient).waitForDeletion(ctx, doguGVK, key) })
-
-		assert.False(t, waitFor(&wg, 50*time.Millisecond), "must wait while the dogu exists")
-		cancel()
-		assert.True(t, waitFor(&wg, time.Second), "must stop waiting when the context ends")
 	})
 }
