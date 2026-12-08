@@ -7,7 +7,7 @@ import (
 	"slices"
 
 	"github.com/cloudogu/k8s-backup-operator/internal/logging"
-	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
+	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -79,7 +79,7 @@ func BuildRestore(cesRestore *k8sv1.Restore, request RestoreRequest) *velerov1.R
 		Spec: velerov1.RestoreSpec{
 			BackupName:             request.BackupName,
 			LabelSelector:          request.LabelSelector,
-			ExistingResourcePolicy: velerov1.PolicyTypeUpdate,
+			ExistingResourcePolicy: velerov1.ResourcePolicyTypeUpdate,
 			ResourceModifier: &corev1.TypedLocalObjectReference{
 				APIGroup: &coreAPIGroup,
 				Kind:     "ConfigMap",

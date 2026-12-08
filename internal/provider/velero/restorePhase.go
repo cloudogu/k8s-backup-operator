@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
+	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 )
 
 // RestoreObservation is what the operator observed of a provider restore, in provider-independent terms.

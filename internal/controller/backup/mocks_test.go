@@ -14,7 +14,7 @@ import (
 	"github.com/cloudogu/k8s-dogu-lib/v3/api/v3beta1"
 	"github.com/cloudogu/k8s-registry-lib/repository"
 	mock "github.com/stretchr/testify/mock"
-	v11 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
+	v11 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )

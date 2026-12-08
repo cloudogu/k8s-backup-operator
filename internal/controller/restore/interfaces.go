@@ -54,6 +54,10 @@ type scaleManager interface {
 	FinalizeScaleUp(ctx context.Context) error
 }
 
+type sareProtector interface {
+	ProtectSARE(ctx context.Context, restoredDogus, restoredComponents []string) error
+}
+
 type stateCollector interface {
 	// Collect returns the restore state of the legacy backup or the backup units.
 	Collect(ctx context.Context, restore *backupv1.Restore) (state.RestoreState, error)
