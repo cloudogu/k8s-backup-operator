@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
-	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
+	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -24,7 +24,7 @@ func TestEnsureProviderRestoreDeletedContinuesWhenTheChildIsAlreadyAbsent(t *tes
 	writes := &clientWrites{}
 	reconciler := &restoreReconciler{k8sClient: newTestClientWithParent(t, writes.interceptor(), restore)}
 
-	updated, outcome := reconciler.ensureProviderRestoreDeleted(testCtx, restore)
+	updated, outcome := reconciler.ensureProviderRestoreDeleted(t.Context(), restore)
 
 	assert.Equal(t, restore, updated)
 	assert.Equal(t, next(), outcome)
@@ -39,7 +39,7 @@ func TestEnsureProviderRestoreDeletedDeletesAnOwnedChildAndWaitsForItsDisappeara
 	testClient := newTestClientWithParent(t, writes.interceptor(), restore, child)
 	reconciler := &restoreReconciler{k8sClient: testClient, requeueDelay: requeueAfterTest}
 
-	updated, outcome := reconciler.ensureProviderRestoreDeleted(testCtx, restore)
+	updated, outcome := reconciler.ensureProviderRestoreDeleted(t.Context(), restore)
 
 	assert.Equal(t, restore, updated)
 	assert.Equal(t, retryAfter(defaultRequeueDelay), outcome,
@@ -48,7 +48,7 @@ func TestEnsureProviderRestoreDeletedDeletesAnOwnedChildAndWaitsForItsDisappeara
 	assert.Equal(t, 1, writes.total())
 
 	stored := &velerov1.Restore{}
-	err := testClient.Get(testCtx, types.NamespacedName{Namespace: testNamespace, Name: testRestore}, stored)
+	err := testClient.Get(t.Context(), types.NamespacedName{Namespace: testNamespace, Name: testRestore}, stored)
 	assert.True(t, apierrors.IsNotFound(err))
 }
 
@@ -61,7 +61,7 @@ func TestEnsureProviderRestoreDeletedDeletesAnUnownedChildOfALegacyRestore(t *te
 	testClient := newTestClientWithParent(t, writes.interceptor(), restore, child)
 	reconciler := &restoreReconciler{k8sClient: testClient, requeueDelay: requeueAfterTest}
 
-	_, outcome := reconciler.ensureProviderRestoreDeleted(testCtx, restore)
+	_, outcome := reconciler.ensureProviderRestoreDeleted(t.Context(), restore)
 
 	assert.Equal(t, retryAfter(defaultRequeueDelay), outcome)
 	assert.Equal(t, 1, writes.child.deletes,
@@ -81,14 +81,14 @@ func TestEnsureProviderRestoreDeletedLeavesAForeignChildUntouched(t *testing.T) 
 	testClient := newTestClientWithParent(t, writes.interceptor(), restore, child)
 	reconciler := &restoreReconciler{k8sClient: testClient, recorder: recorderMock}
 
-	updated, outcome := reconciler.ensureProviderRestoreDeleted(testCtx, restore)
+	updated, outcome := reconciler.ensureProviderRestoreDeleted(t.Context(), restore)
 
 	assert.Equal(t, restore, updated)
 	assert.Equal(t, next(), outcome, "a foreign child must not wedge deletion of the parent")
 	assert.Equal(t, 0, writes.total(), "a foreign child must not be mutated")
 
 	stored := &velerov1.Restore{}
-	require.NoError(t, testClient.Get(testCtx, client.ObjectKeyFromObject(child), stored))
+	require.NoError(t, testClient.Get(t.Context(), client.ObjectKeyFromObject(child), stored))
 }
 
 func TestEnsureProviderRestoreDeletedWaitsForATerminatingOwnedChildWithoutDeletingItAgain(t *testing.T) {
@@ -103,7 +103,7 @@ func TestEnsureProviderRestoreDeletedWaitsForATerminatingOwnedChildWithoutDeleti
 		requeueDelay: requeueAfterTest,
 	}
 
-	updated, outcome := reconciler.ensureProviderRestoreDeleted(testCtx, restore)
+	updated, outcome := reconciler.ensureProviderRestoreDeleted(t.Context(), restore)
 
 	assert.Equal(t, restore, updated)
 	assert.Equal(t, retryAfter(defaultRequeueDelay), outcome)
@@ -124,7 +124,7 @@ func TestEnsureProviderRestoreDeletedRetriesAnUnreadableChild(t *testing.T) {
 	testClient := newTestClientWithParent(t, failingChildGet, restore)
 	reconciler := &restoreReconciler{k8sClient: testClient, conditionUpdater: newConditionUpdater(testClient)}
 
-	updated, outcome := reconciler.ensureProviderRestoreDeleted(testCtx, restore)
+	updated, outcome := reconciler.ensureProviderRestoreDeleted(t.Context(), restore)
 
 	assert.Equal(t, restore, updated)
 	require.Error(t, outcome.err)
@@ -143,7 +143,7 @@ func TestEnsureProviderRestoreDeletedRetriesAFailedChildDeletion(t *testing.T) {
 		conditionUpdater: newConditionUpdater(testClient),
 	}
 
-	updated, outcome := reconciler.ensureProviderRestoreDeleted(testCtx, restore)
+	updated, outcome := reconciler.ensureProviderRestoreDeleted(t.Context(), restore)
 
 	assert.Equal(t, restore, updated)
 	require.Error(t, outcome.err)

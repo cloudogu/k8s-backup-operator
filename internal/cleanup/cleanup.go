@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sync"
 	"time"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
@@ -21,10 +20,7 @@ import (
 )
 
 const defaultWaitTime = time.Second * 3
-const defaultCleanupTimeout = time.Minute * 30
 const backupScopeLabelKey = "k8s.cloudogu.com/backup-scope"
-
-var cleanupTimeout = defaultCleanupTimeout
 
 var (
 	doguGVK = doguv2.GroupVersion.WithKind("Dogu")
@@ -62,68 +58,61 @@ func NewManager(client k8sClient, namespace string) *DefaultCleanupManager {
 // If the deletion fails, the cleanup will fail.
 // For a unit backup only the dogus and components which are restored are deleted; ignored or excluded ones are kept.
 // For a legacy backup all dogus and all resources with a backup scope are deleted, because the whole backup is restored.
-func (c *DefaultCleanupManager) Cleanup(ctx context.Context, restoreState state.RestoreState, spec backupv1.RestoreSpec) error {
+func (c *DefaultCleanupManager) Cleanup(ctx context.Context, restoreState state.RestoreState, spec backupv1.RestoreSpec) (bool, error) {
 	logging.Info(ctx, "starting cleanup before restore...", "kind", restoreState.Kind)
 
 	selectors, err := newCleanupSelectors(restoreState, spec)
 	if err != nil {
-		return fmt.Errorf("failed to determine the resources to clean up: %w", err)
+		return false, fmt.Errorf("failed to determine the resources to clean up: %w", err)
 	}
 
-	// Create a timeout context for the entire cleanup
-	ctx, cancel := context.WithTimeout(ctx, cleanupTimeout)
-	defer cancel()
-
-	var wg sync.WaitGroup
-
+	var cleanupErr error
+	var dogusDone bool
 	if selectors.dogus == nil {
+		dogusDone = true
 		logging.Info(ctx, "no dogus to clean up")
-	} else if cleanupErr := c.cleanupDogus(ctx, &wg, selectors.dogus, selectors.doguPVCs); cleanupErr != nil {
-		return cleanupErr
+	} else if dogusDone, cleanupErr = c.cleanupDogus(ctx, selectors.dogus, selectors.doguPVCs); cleanupErr != nil {
+		return false, cleanupErr
 	}
 
+	var componentsDone bool
 	if selectors.componentResources == nil {
+		componentsDone = true
 		logging.Info(ctx, "no components to clean up component resources for")
-	} else if cleanupErr := c.cleanupComponentResources(ctx, &wg, selectors.componentResources); cleanupErr != nil {
-		return cleanupErr
+	} else if componentsDone, cleanupErr = c.cleanupComponentResources(ctx, selectors.componentResources); cleanupErr != nil {
+		return false, cleanupErr
 	}
 
-	// Wait for all goroutines OR timeout
-	allDeletesDone := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(allDeletesDone)
-	}()
-
-	select {
-	case <-allDeletesDone:
-		logging.Info(ctx, "... cleanup finished. All resources were deleted successfully.")
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("cleanup timed out: %w", ctx.Err())
-	}
+	return dogusDone && componentsDone, nil
 }
 
 // cleanupDogus deletes the dogus and the dogu pvcs matching the selectors.
 // The pvcs are deleted separately because the statefulset pvcs of v3 dogus are not owned by their dogu.
-func (c *DefaultCleanupManager) cleanupDogus(ctx context.Context, wg *sync.WaitGroup, doguSelector, pvcSelector labels.Selector) error {
-	if err := c.deleteMatching(ctx, wg, doguGVK, doguSelector); err != nil {
-		return fmt.Errorf("failed to cleanup dogus: %w", err)
+func (c *DefaultCleanupManager) cleanupDogus(ctx context.Context, doguSelector, pvcSelector labels.Selector) (done bool, err error) {
+	var dogusDone bool
+	if dogusDone, err = c.deleteMatching(ctx, doguGVK, doguSelector); err != nil {
+		return false, fmt.Errorf("failed to cleanup dogus: %w", err)
 	}
-	if err := c.deleteMatching(ctx, wg, pvcGVK, pvcSelector); err != nil {
-		return fmt.Errorf("failed to cleanup dogu pvcs: %w", err)
+
+	var pvcsDone bool
+	if pvcsDone, err = c.deleteMatching(ctx, pvcGVK, pvcSelector); err != nil {
+		return false, fmt.Errorf("failed to cleanup dogu pvcs: %w", err)
 	}
-	return nil
+
+	return dogusDone && pvcsDone, nil
 }
 
 // cleanupComponentResources deletes all component resources matching the selector
-func (c *DefaultCleanupManager) cleanupComponentResources(ctx context.Context, wg *sync.WaitGroup, componentResourcesSelector labels.Selector) error {
+func (c *DefaultCleanupManager) cleanupComponentResources(ctx context.Context, componentResourcesSelector labels.Selector) (done bool, err error) {
+	var inProgress bool
 	for _, gvk := range componentResourceGVKs {
-		if cleanupErr := c.deleteMatching(ctx, wg, gvk, componentResourcesSelector); cleanupErr != nil {
-			return fmt.Errorf("failed to cleanup component resources: %w", cleanupErr)
+		if done, err = c.deleteMatching(ctx, gvk, componentResourcesSelector); err != nil {
+			return false, fmt.Errorf("failed to cleanup component resources: %w", err)
+		} else if !done {
+			inProgress = true
 		}
 	}
-	return nil
+	return !inProgress, nil
 }
 
 // cleanupSelectors select the resources to delete before the restore; a nil selector means nothing to delete.

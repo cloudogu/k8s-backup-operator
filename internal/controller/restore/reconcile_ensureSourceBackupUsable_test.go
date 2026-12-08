@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
-	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
+	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -27,7 +27,7 @@ func newSourceBackupGateFactory(t *testing.T, recorder eventRecorder) reconcileF
 
 	return func(fakeClient client.WithWatch) reconcileFunction {
 		reconciler := NewRestoreReconciler(fakeClient, recorder, testNamespace, newMockCleanupManager(t), newMockScaleManager(t),
-			requeueAfterTest, testBackupStorage, testProviderDeployment)
+			newMockSareProtector(t), requeueAfterTest, testBackupStorage, testProviderDeployment)
 		reconciler.maintenanceModeSwitch = newMockMaintenanceModeSwitch(t)
 
 		return reconciler.Reconcile
@@ -46,7 +46,7 @@ func TestAMissingSourceBackupFailsTheRestoreBeforeMaintenanceAndPreparation(t *t
 	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, newSourceBackupGateFactory(t, recorderMock),
 		restore, readyStorageLocation(), readyProviderDeployment())
 
-	results, errs := fixture.reconcileTimes(testCtx, newRestoreRequest(testRestore), 2)
+	results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 2)
 
 	for index := range results {
 		require.NoError(t, errs[index], "a backup that cannot be restored is a decided outcome, not an error")
@@ -79,7 +79,7 @@ func TestASourceBackupThatIsNotRestorableFailsTheRestore(t *testing.T) {
 			fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, newSourceBackupGateFactory(t, recorderMock),
 				restore, readyStorageLocation(), readyProviderDeployment(), sourceBackup(phase))
 
-			results, errs := fixture.reconcileTimes(testCtx, newRestoreRequest(testRestore), 2)
+			results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 2)
 
 			for index := range results {
 				require.NoError(t, errs[index], "a backup that cannot be restored is a decided outcome, not an error")
@@ -112,7 +112,7 @@ func TestAMalformedSourceBackupFailsTheRestore(t *testing.T) {
 	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, newSourceBackupGateFactory(t, recorderMock),
 		restore, readyStorageLocation(), readyProviderDeployment(), malformed)
 
-	results, errs := fixture.reconcileTimes(testCtx, newRestoreRequest(testRestore), 2)
+	results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 2)
 
 	for index := range results {
 		require.NoError(t, errs[index], "a malformed backup is a decided outcome, not an error")
@@ -131,15 +131,17 @@ func TestARestorableSourceBackupLetsThePreparationRun(t *testing.T) {
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, mock.Anything, mock.Anything, mock.Anything).Times(3)
 
 	scaleMock := newMockScaleManager(t)
-	scaleMock.EXPECT().ScaleDown(testCtx).Return(nil).Once()
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Once()
 	cleanupMock := newMockCleanupManager(t)
-	cleanupMock.EXPECT().Cleanup(testCtx, mock.Anything, mock.Anything).Return(nil).Once()
+	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
-	maintenanceMock.EXPECT().GetStatus(testCtx).Return(repository.MaintenanceModeDescription{}, true, nil)
+	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
+	sareProtectorMock := newMockSareProtector(t)
+	sareProtectorMock.EXPECT().ProtectSARE(t.Context(), mock.Anything, mock.Anything).Return(nil).Once()
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
 		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, cleanupMock, scaleMock,
-			requeueAfterTest, testBackupStorage, testProviderDeployment)
+			sareProtectorMock, requeueAfterTest, testBackupStorage, testProviderDeployment)
 		reconciler.maintenanceModeSwitch = maintenanceMock
 
 		return reconciler.Reconcile
@@ -147,7 +149,7 @@ func TestARestorableSourceBackupLetsThePreparationRun(t *testing.T) {
 	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, factory,
 		restore, readyStorageLocation(), readyProviderDeployment(), sourceBackup(velerov1.BackupPhaseCompleted))
 
-	_, errs := fixture.reconcileTimes(testCtx, newRestoreRequest(testRestore), 1)
+	_, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
 
 	require.NoError(t, errs[0])
 	assertPreparedCondition(t, fixture.client, metav1.ConditionTrue, ReasonPreparationCompleted)
@@ -160,11 +162,11 @@ func TestAnAlreadyPreparedRestoreIsNotFailedByAMissingSourceBackup(t *testing.T)
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, mock.Anything, mock.Anything, mock.Anything).Maybe()
 
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
-	maintenanceMock.EXPECT().GetStatus(testCtx).Return(repository.MaintenanceModeDescription{}, true, nil)
+	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
 		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, newMockCleanupManager(t), newMockScaleManager(t),
-			requeueAfterTest, testBackupStorage, testProviderDeployment)
+			newMockSareProtector(t), requeueAfterTest, testBackupStorage, testProviderDeployment)
 		reconciler.maintenanceModeSwitch = maintenanceMock
 
 		return reconciler.Reconcile
@@ -172,13 +174,13 @@ func TestAnAlreadyPreparedRestoreIsNotFailedByAMissingSourceBackup(t *testing.T)
 	// no backup in client
 	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, factory, restore, readyStorageLocation(), readyProviderDeployment())
 
-	_, errs := fixture.reconcileTimes(testCtx, newRestoreRequest(testRestore), 1)
+	_, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
 
 	require.NoError(t, errs[0])
 	assertPreparedCondition(t, fixture.client, metav1.ConditionTrue, ReasonPreparationCompleted)
 
 	stored := &k8sv1.Restore{}
-	require.NoError(t, fixture.client.Get(testCtx, client.ObjectKey{Namespace: testNamespace, Name: testRestore}, stored))
+	require.NoError(t, fixture.client.Get(t.Context(), client.ObjectKey{Namespace: testNamespace, Name: testRestore}, stored))
 	assert.False(t, isTerminal(stored), "a prepared restore must not be failed by the source backup gate")
 }
 
@@ -197,7 +199,7 @@ func TestAFailedSourceBackupReadIsRetriedWithoutTouchingTheEcosystem(t *testing.
 	fixture := newMultiReconcileFixture(t, failingBackupRead, newSourceBackupGateFactory(t, newMockEventRecorder(t)),
 		restore, readyStorageLocation(), readyProviderDeployment(), usableSourceBackup())
 
-	results, errs := fixture.reconcileTimes(testCtx, newRestoreRequest(testRestore), 1)
+	results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
 
 	require.ErrorIs(t, errs[0], assert.AnError, "an unreadable backup is transient and must be retried")
 	assert.Equal(t, ctrl.Result{}, results[0])

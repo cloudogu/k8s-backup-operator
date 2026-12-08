@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
-	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
+	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -65,11 +65,11 @@ func TestNameConflictsFailsTheRestoreBeforePreparation(t *testing.T) {
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), matchesVeleroRestoreNamed(conflicting.Name), corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCreateProviderRestore,
 		"velero restore [test-restore-dogu-ldap] conflicts with the expected child: it is not controlled by restore [test-restore] and must not be adopted").Return()
 	collectorMock := newMockStateCollector(t)
-	collectorMock.EXPECT().Collect(testCtx, restore).Return(globalConfigAndLdapUnits(), nil)
+	collectorMock.EXPECT().Collect(t.Context(), restore).Return(globalConfigAndLdapUnits(), nil)
 	testClient := newTestClientWithParent(t, interceptor.Funcs{}, restore, conflicting)
 	reconciler := &restoreReconciler{recorder: recorderMock, k8sClient: testClient, stateCollector: collectorMock}
 
-	updated, outcome := reconciler.ensureProviderChildState(testCtx, restore)
+	updated, outcome := reconciler.ensureProviderChildState(t.Context(), restore)
 
 	assert.Equal(t, abort(), outcome, "a conflict is terminal")
 	successfulCondition := findSuccessfulCondition(updated)
@@ -90,7 +90,7 @@ func TestNameConflictsAreNotCheckedOnceThePreparationHappened(t *testing.T) {
 		stateCollector: newMockStateCollector(t),
 	}
 
-	_, outcome := reconciler.ensureProviderChildState(testCtx, restore)
+	_, outcome := reconciler.ensureProviderChildState(t.Context(), restore)
 
 	assert.Equal(t, next(), outcome, "the check only protects the preparation")
 }
@@ -100,11 +100,11 @@ func TestForeignRestoreOfAnExcludedUnitChildIsNoConflict(t *testing.T) {
 	restore.Spec.ExcludedDogus = []string{testLdapUnit.Name}
 
 	collectorMock := newMockStateCollector(t)
-	collectorMock.EXPECT().Collect(testCtx, restore).Return(globalConfigAndLdapUnits(), nil)
+	collectorMock.EXPECT().Collect(t.Context(), restore).Return(globalConfigAndLdapUnits(), nil)
 	testClient := newTestClientWithParent(t, interceptor.Funcs{}, restore, foreignChild(restore, testLdapUnit))
 	reconciler := &restoreReconciler{k8sClient: testClient, stateCollector: collectorMock}
 
-	_, outcome := reconciler.ensureProviderChildState(testCtx, restore)
+	_, outcome := reconciler.ensureProviderChildState(t.Context(), restore)
 
 	assert.Equal(t, next(), outcome, "only the children of the units to restore can conflict")
 }
@@ -112,11 +112,11 @@ func TestForeignRestoreOfAnExcludedUnitChildIsNoConflict(t *testing.T) {
 func TestBackupIsMissingCannotConflict(t *testing.T) {
 	restore := withInitializedConditions(withMetadata(newParentRestore()))
 	collectorMock := newMockStateCollector(t)
-	collectorMock.EXPECT().Collect(testCtx, restore).Return(state.RestoreState{Kind: state.KindNotFound}, nil)
+	collectorMock.EXPECT().Collect(t.Context(), restore).Return(state.RestoreState{Kind: state.KindNotFound}, nil)
 	testClient := newTestClientWithParent(t, interceptor.Funcs{}, restore, foreignChild(restore, testLegacyUnit))
 	reconciler := &restoreReconciler{k8sClient: testClient, stateCollector: collectorMock}
 
-	_, outcome := reconciler.ensureProviderChildState(testCtx, restore)
+	_, outcome := reconciler.ensureProviderChildState(t.Context(), restore)
 
 	assert.Equal(t, next(), outcome, "the source backup check reports the missing backup")
 }
@@ -124,10 +124,10 @@ func TestBackupIsMissingCannotConflict(t *testing.T) {
 func TestBackupListErrorIsRetried(t *testing.T) {
 	restore := withInitializedConditions(withMetadata(newParentRestore()))
 	collectorMock := newMockStateCollector(t)
-	collectorMock.EXPECT().Collect(testCtx, restore).Return(state.RestoreState{}, assert.AnError)
+	collectorMock.EXPECT().Collect(t.Context(), restore).Return(state.RestoreState{}, assert.AnError)
 	reconciler := &restoreReconciler{k8sClient: newTestClientWithParent(t, interceptor.Funcs{}, restore), stateCollector: collectorMock}
 
-	_, outcome := reconciler.ensureProviderChildState(testCtx, restore)
+	_, outcome := reconciler.ensureProviderChildState(t.Context(), restore)
 
 	require.ErrorIs(t, outcome.err, assert.AnError)
 	assert.ErrorContains(t, outcome.err, "failed to collect the backup of restore test-restore")
@@ -139,17 +139,17 @@ func TestAnExistingOwnedProviderChildSkipsThePreparationAndIsObservedInstead(t *
 	recorderMock := newMockEventRecorder(t)
 
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
-	maintenanceMock.EXPECT().GetStatus(testCtx).Return(repository.MaintenanceModeDescription{}, true, nil)
+	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
-		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
+		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
 		reconciler.maintenanceModeSwitch = maintenanceMock
 		return reconciler.Reconcile
 	}
 	// with owned child
 	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, factory, restore, usableSourceBackup(), ownedRunningChild(restore, testLegacyUnit))
 
-	results, errs := fixture.reconcileTimes(testCtx, newRestoreRequest(testRestore), 2)
+	results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 2)
 
 	for index := range results {
 		require.NoError(t, errs[index])
@@ -170,13 +170,13 @@ func TestAConflictingProviderChildFailsTheRestoreBeforePreparation(t *testing.T)
 		"velero restore [test-restore] conflicts with the expected child: it is not controlled by restore [test-restore] and must not be adopted").Return()
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
-		return NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment).Reconcile
+		return NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment).Reconcile
 	}
 	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, factory, restore, conflicting, usableSourceBackup(),
 		readyStorageLocation(), readyProviderDeployment())
 	request := newRestoreRequest(testRestore)
 
-	results, errs := fixture.reconcileTimes(testCtx, request, 2)
+	results, errs := fixture.reconcileTimes(t.Context(), request, 2)
 
 	for index := range results {
 		require.NoError(t, errs[index])
@@ -186,7 +186,7 @@ func TestAConflictingProviderChildFailsTheRestoreBeforePreparation(t *testing.T)
 		"the conflict must be reported exactly once and the child must not be touched")
 
 	stored := &k8sv1.Restore{}
-	require.NoError(t, fixture.client.Get(testCtx, request.NamespacedName, stored))
+	require.NoError(t, fixture.client.Get(t.Context(), request.NamespacedName, stored))
 	assert.Equal(t, k8sv1.RestoreStatusFailed, stored.Status.Status)
 	assert.Equal(t, metav1.ConditionFalse, findSuccessfulCondition(stored).Status)
 	assert.Equal(t, ReasonProviderRestoreConflict, findSuccessfulCondition(stored).Reason)
@@ -203,12 +203,12 @@ func TestAnUnreportableProviderChildConflictIsRetried(t *testing.T) {
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), matchesVeleroRestoreNamed(testRestore), corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCreateProviderRestore, mock.Anything).Return()
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
-		return NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment).Reconcile
+		return NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment).Reconcile
 	}
 	fixture := newMultiReconcileFixture(t, failingStatusUpdate(assert.AnError), factory, restore, foreignChild(restore, testLegacyUnit), usableSourceBackup(),
 		readyStorageLocation(), readyProviderDeployment())
 
-	_, errs := fixture.reconcileTimes(testCtx, newRestoreRequest(testRestore), 1)
+	_, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
 
 	require.ErrorIs(t, errs[0], assert.AnError)
 	assert.ErrorContains(t, errs[0], "failed to report the provider restore conflict of restore test-restore")
@@ -228,12 +228,12 @@ func TestAnUnreadableProviderChildIsRetried(t *testing.T) {
 	}
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
-		return NewRestoreReconciler(fakeClient, nil, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment).Reconcile
+		return NewRestoreReconciler(fakeClient, nil, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment).Reconcile
 	}
 	fixture := newMultiReconcileFixture(t, failingChildGet, factory, restore, usableSourceBackup(),
 		readyStorageLocation(), readyProviderDeployment())
 
-	_, errs := fixture.reconcileTimes(testCtx, newRestoreRequest(testRestore), 1)
+	_, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
 
 	require.ErrorIs(t, errs[0], assert.AnError)
 	assert.ErrorContains(t, errs[0], "failed to read the provider restore of restore test-restore")

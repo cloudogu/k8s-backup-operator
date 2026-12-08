@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
-	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
+	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -48,11 +48,11 @@ func TestAnUndecidedProviderRestoreEndsTheReconciliationWithoutAnOutcome(t *test
 			recorderMock.EXPECT().Eventf(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Maybe()
 
 			factory := func(fakeClient client.WithWatch) reconcileFunction {
-				return NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment).Reconcile
+				return NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment).Reconcile
 			}
 			fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, factory, restore, usableSourceBackup(), ownedChildInPhase(restore, test.phase))
 
-			results, errs := fixture.reconcileTimes(testCtx, newRestoreRequest(testRestore), 1)
+			results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
 
 			require.NoError(t, errs[0])
 			assert.Equal(t, ctrl.Result{RequeueAfter: providerObservationRecoveryDelay}, results[0],
@@ -60,7 +60,7 @@ func TestAnUndecidedProviderRestoreEndsTheReconciliationWithoutAnOutcome(t *test
 			assertPersistedCondition(t, fixture.client, k8sv1.ConditionProviderSucceeded, metav1.ConditionUnknown, test.reason)
 
 			stored := &k8sv1.Restore{}
-			require.NoError(t, fixture.client.Get(testCtx, newRestoreRequest(testRestore).NamespacedName, stored))
+			require.NoError(t, fixture.client.Get(t.Context(), newRestoreRequest(testRestore).NamespacedName, stored))
 			assert.False(t, isTerminal(stored), "an undecided provider restore must not end the restore")
 		})
 	}
@@ -73,19 +73,19 @@ func TestACompletedProviderRestoreResolvesItsMilestoneAndThenContinuesTheWorkflo
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, k8sv1.CreateEventReason,
 		actionCompleteProviderRestore, "%s", []any{`Successfully completed the restore of the backup "test-backup".`}).Return()
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
-	maintenanceMock.EXPECT().GetStatus(testCtx).Return(repository.MaintenanceModeDescription{}, true, nil)
+	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
 	scaleMock := newMockScaleManager(t)
-	scaleMock.EXPECT().ScaleUp(testCtx).Return(nil)
+	scaleMock.EXPECT().ScaleUp(t.Context()).Return(nil)
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
-		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, scaleMock, requeueAfterTest, testBackupStorage, testProviderDeployment)
+		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
 		reconciler.maintenanceModeSwitch = maintenanceMock
 		return reconciler.Reconcile
 	}
 	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, factory, restore, usableSourceBackup(),
 		ownedChildInPhase(restore, velerov1.RestorePhaseCompleted))
 
-	results, errs := fixture.reconcileTimes(testCtx, newRestoreRequest(testRestore), 2)
+	results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 2)
 
 	require.NoError(t, errs[0])
 	require.NoError(t, errs[1])
@@ -109,18 +109,18 @@ func TestAFailedProviderRestoreIsTerminalWithoutRecoveringTheWorkloads(t *testin
 			recorderMock := newMockEventRecorder(t)
 			recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCompleteProviderRestore, "%s", mock.Anything).Return()
 			maintenanceMock := newMockMaintenanceModeSwitch(t)
-			maintenanceMock.EXPECT().GetStatus(testCtx).Return(repository.MaintenanceModeDescription{}, true, nil)
-			maintenanceMock.EXPECT().Deactivate(testCtx, false).Return(nil).Once()
+			maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
+			maintenanceMock.EXPECT().Deactivate(t.Context(), false).Return(nil).Once()
 
 			factory := func(fakeClient client.WithWatch) reconcileFunction {
-				reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, newMockScaleManager(t), requeueAfterTest, testBackupStorage, testProviderDeployment)
+				reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, newMockScaleManager(t), nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
 				reconciler.maintenanceModeSwitch = maintenanceMock
 
 				return reconciler.Reconcile
 			}
 			fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, factory, restore, usableSourceBackup(), ownedChildInPhase(restore, phase))
 
-			results, errs := fixture.reconcileTimes(testCtx, newRestoreRequest(testRestore), 2)
+			results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 2)
 
 			require.NoError(t, errs[0])
 			require.NoError(t, errs[1])
@@ -143,11 +143,11 @@ func TestAFailedProviderRestoreIsReportedEvenWhenTheMaintenanceModeStaysOn(t *te
 	recorderMock := newMockEventRecorder(t)
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCompleteProviderRestore, "%s", mock.Anything).Return()
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
-	maintenanceMock.EXPECT().GetStatus(testCtx).Return(repository.MaintenanceModeDescription{}, true, nil)
-	maintenanceMock.EXPECT().Deactivate(testCtx, false).Return(assert.AnError).Once()
+	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
+	maintenanceMock.EXPECT().Deactivate(t.Context(), false).Return(assert.AnError).Once()
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
-		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
+		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
 		reconciler.maintenanceModeSwitch = maintenanceMock
 
 		return reconciler.Reconcile
@@ -155,7 +155,7 @@ func TestAFailedProviderRestoreIsReportedEvenWhenTheMaintenanceModeStaysOn(t *te
 	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, factory, restore, usableSourceBackup(),
 		ownedChildInPhase(restore, velerov1.RestorePhaseFailed))
 
-	results, errs := fixture.reconcileTimes(testCtx, newRestoreRequest(testRestore), 1)
+	results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
 
 	require.NoError(t, errs[0])
 	assert.Equal(t, ctrl.Result{}, results[0])
@@ -168,12 +168,12 @@ func TestAnUnpersistableProviderRestoreStateIsRetried(t *testing.T) {
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonMaintenanceModeActivated, actionActivateMaintenanceMode, "Maintenance mode activated").Once()
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
-		return NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment).Reconcile
+		return NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment).Reconcile
 	}
 	fixture := newMultiReconcileFixture(t, failingStatusUpdate(assert.AnError), factory, restore, usableSourceBackup(),
 		ownedChildInPhase(restore, velerov1.RestorePhaseInProgress))
 
-	results, errs := fixture.reconcileTimes(testCtx, newRestoreRequest(testRestore), 1)
+	results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
 
 	require.ErrorIs(t, errs[0], assert.AnError)
 	assert.ErrorContains(t, errs[0], "failed to persist the provider restore state of restore test-restore")
@@ -186,11 +186,11 @@ func TestAnUnreportableProviderRestoreFailureIsRetried(t *testing.T) {
 	recorderMock := newMockEventRecorder(t)
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCompleteProviderRestore, "%s", mock.Anything).Return()
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
-	maintenanceMock.EXPECT().GetStatus(testCtx).Return(repository.MaintenanceModeDescription{}, true, nil)
-	maintenanceMock.EXPECT().Deactivate(testCtx, false).Return(nil)
+	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
+	maintenanceMock.EXPECT().Deactivate(t.Context(), false).Return(nil)
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
-		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
+		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
 		reconciler.maintenanceModeSwitch = maintenanceMock
 
 		return reconciler.Reconcile
@@ -198,7 +198,7 @@ func TestAnUnreportableProviderRestoreFailureIsRetried(t *testing.T) {
 	fixture := newMultiReconcileFixture(t, failingStatusUpdate(assert.AnError), factory, restore, usableSourceBackup(),
 		ownedChildInPhase(restore, velerov1.RestorePhaseFailed))
 
-	_, errs := fixture.reconcileTimes(testCtx, newRestoreRequest(testRestore), 1)
+	_, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
 
 	require.ErrorIs(t, errs[0], assert.AnError)
 	assert.ErrorContains(t, errs[0], "failed to report the failed provider restore of restore test-restore")
@@ -210,7 +210,7 @@ func TestAResolvedProviderRestoreIsNotObservedAgain(t *testing.T) {
 
 	reconciler := &restoreReconciler{namespace: testNamespace, k8sClient: newTestClient(t, interceptor.Funcs{}, restore)}
 
-	updated, outcome := reconciler.ensureProviderCompletion(testCtx, restore)
+	updated, outcome := reconciler.ensureProviderCompletion(t.Context(), restore)
 
 	assert.Equal(t, next(), outcome)
 	assert.Equal(t, restore, updated)
@@ -231,10 +231,10 @@ func TestAnUnreadableChildStopsTheObservation(t *testing.T) {
 		},
 	}
 	collectorMock := newMockStateCollector(t)
-	collectorMock.EXPECT().Collect(testCtx, restore).Return(globalConfigAndLdapUnits(), nil)
+	collectorMock.EXPECT().Collect(t.Context(), restore).Return(globalConfigAndLdapUnits(), nil)
 	reconciler := &restoreReconciler{namespace: testNamespace, k8sClient: newTestClient(t, failingChildGet, restore), stateCollector: collectorMock}
 
-	updated, outcome := reconciler.ensureProviderCompletion(testCtx, restore)
+	updated, outcome := reconciler.ensureProviderCompletion(t.Context(), restore)
 
 	require.ErrorIs(t, outcome.err, assert.AnError)
 	assert.ErrorContains(t, outcome.err, "failed to read the provider restore of restore test-restore")
@@ -245,10 +245,10 @@ func TestAnUncollectableStateStopsTheObservation(t *testing.T) {
 	restore := startableRestore()
 
 	collectorMock := newMockStateCollector(t)
-	collectorMock.EXPECT().Collect(testCtx, restore).Return(state.RestoreState{}, assert.AnError)
+	collectorMock.EXPECT().Collect(t.Context(), restore).Return(state.RestoreState{}, assert.AnError)
 	reconciler := &restoreReconciler{namespace: testNamespace, k8sClient: newTestClient(t, interceptor.Funcs{}, restore), stateCollector: collectorMock}
 
-	updated, outcome := reconciler.ensureProviderCompletion(testCtx, restore)
+	updated, outcome := reconciler.ensureProviderCompletion(t.Context(), restore)
 
 	require.ErrorIs(t, outcome.err, assert.AnError)
 	assert.ErrorContains(t, outcome.err, "failed to collect the backup state of restore test-restore")
@@ -315,12 +315,12 @@ func TestTheProviderRestoresOfAllUnitsAreAggregated(t *testing.T) {
 			testClient := newTestClient(t, interceptor.Funcs{}, append([]client.Object{restore}, test.children(restore)...)...)
 			reconciler := newUnitRestoreReconciler(t, testClient, recorderMock, restore)
 
-			_, outcome := reconciler.ensureProviderCompletion(testCtx, restore)
+			_, outcome := reconciler.ensureProviderCompletion(t.Context(), restore)
 
 			require.NoError(t, outcome.err)
 			assertPersistedCondition(t, testClient, k8sv1.ConditionProviderSucceeded, test.wantStatus, test.wantReason)
 			stored := &k8sv1.Restore{}
-			require.NoError(t, testClient.Get(testCtx, client.ObjectKeyFromObject(restore), stored))
+			require.NoError(t, testClient.Get(t.Context(), client.ObjectKeyFromObject(restore), stored))
 			assert.Equal(t, test.wantMessage, meta.FindStatusCondition(stored.Status.Conditions, k8sv1.ConditionProviderSucceeded).Message)
 			assert.False(t, isTerminal(stored), "only a failure is terminal")
 		})
@@ -334,14 +334,14 @@ func TestAFailedUnitIsTerminalOnceAllUnitsTerminated(t *testing.T) {
 	recorderMock := newMockEventRecorder(t)
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCompleteProviderRestore, "%s", []any{wantMessage}).Return()
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
-	maintenanceMock.EXPECT().Deactivate(testCtx, false).Return(nil).Once()
+	maintenanceMock.EXPECT().Deactivate(t.Context(), false).Return(nil).Once()
 	testClient := newTestClient(t, interceptor.Funcs{}, restore,
 		unitChildInPhase(restore, testGlobalConfigUnit, velerov1.RestorePhasePartiallyFailed),
 		unitChildInPhase(restore, testLdapUnit, velerov1.RestorePhaseCompleted))
 	reconciler := newUnitRestoreReconciler(t, testClient, recorderMock, restore)
 	reconciler.maintenanceModeSwitch = maintenanceMock
 
-	updated, outcome := reconciler.ensureProviderCompletion(testCtx, restore)
+	updated, outcome := reconciler.ensureProviderCompletion(t.Context(), restore)
 
 	assert.Equal(t, abort(), outcome)
 	assert.True(t, isTerminal(updated))

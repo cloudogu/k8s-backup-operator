@@ -22,9 +22,9 @@ func TestRestoreCompletionPersistsTerminalConditionsWithoutExternalRecoveryActio
 		matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonRestoreCompleted, actionCompleteRestore, "Restore successful").Return()
 	writes := &clientWrites{}
 	testClient := newTestClientWithParent(t, writes.interceptor(), restore)
-	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
+	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
 
-	updated, outcome := reconciler.ensureRestoreCompleted(testCtx, restore)
+	updated, outcome := reconciler.ensureRestoreCompleted(t.Context(), restore)
 
 	assert.Equal(t, abort(), outcome)
 	assert.Equal(t, 1, writes.total())
@@ -38,10 +38,10 @@ func TestRestoreCompletionDoesNotCompleteBeforeMaintenanceModeDeactivation(t *te
 
 	writes := &clientWrites{}
 	reconciler := NewRestoreReconciler(
-		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
+		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
 	)
 
-	updated, outcome := reconciler.ensureRestoreCompleted(testCtx, restore)
+	updated, outcome := reconciler.ensureRestoreCompleted(t.Context(), restore)
 
 	assert.Equal(t, retryAfter(defaultRequeueDelay), outcome)
 	assert.Same(t, restore, updated)
@@ -57,10 +57,10 @@ func TestRepeatedRestoreCompletionIsANoOp(t *testing.T) {
 
 	writes := &clientWrites{}
 	reconciler := NewRestoreReconciler(
-		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
+		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
 	)
 
-	updated, outcome := reconciler.ensureRestoreCompleted(testCtx, restore)
+	updated, outcome := reconciler.ensureRestoreCompleted(t.Context(), restore)
 
 	assert.Equal(t, abort(), outcome)
 	assert.Same(t, restore, updated)
@@ -72,10 +72,10 @@ func TestUnpersistableRestoreCompletionIsRetriedWithoutSuccessEvent(t *testing.T
 
 	reconciler := NewRestoreReconciler(
 		newTestClientWithParent(t, failingStatusUpdate(assert.AnError), restore),
-		nil, testNamespace, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
+		nil, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
 	)
 
-	_, outcome := reconciler.ensureRestoreCompleted(testCtx, restore)
+	_, outcome := reconciler.ensureRestoreCompleted(t.Context(), restore)
 
 	require.Error(t, outcome.err)
 	assert.ErrorIs(t, outcome.err, assert.AnError)

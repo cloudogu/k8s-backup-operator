@@ -10,7 +10,7 @@ import (
 	componentv1 "github.com/cloudogu/k8s-component-lib/api/v1"
 	doguv2 "github.com/cloudogu/k8s-dogu-lib/v3/api/v2"
 	doguv3 "github.com/cloudogu/k8s-dogu-lib/v3/api/v3beta1"
-	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
+	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 

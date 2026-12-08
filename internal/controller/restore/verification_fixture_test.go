@@ -242,15 +242,6 @@ func restoreApplyOf(applyConfiguration v1.RestoreApplyConfiguration) recordedCli
 	}
 }
 
-// updateOf is the action a write of the given object records.
-func updateOf(object client.Object) recordedClientAction {
-	return recordedClientAction{
-		Verb: "update",
-		Type: reflect.TypeOf(object),
-		Key:  client.ObjectKeyFromObject(object),
-	}
-}
-
 // deleteOf is the action deletion of the given object records.
 func deleteOf(object client.Object) recordedClientAction {
 	return recordedClientAction{

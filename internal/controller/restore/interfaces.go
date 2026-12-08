@@ -37,13 +37,13 @@ type maintenanceModeSwitch interface {
 type cleanupManager interface {
 	// Cleanup deletes all resources that need to be deleted before restoring the backup.
 	// Ignored or excluded dogus and components are kept.
-	Cleanup(ctx context.Context, restoreState state.RestoreState, spec backupv1.RestoreSpec) error
+	Cleanup(ctx context.Context, restoreState state.RestoreState, spec backupv1.RestoreSpec) (done bool, err error)
 }
 
 type scaleManager interface {
 	// ScaleDown finds all resources labeled with the scaledown scope label,
 	// stores their current replica count, and scales them to zero.
-	ScaleDown(ctx context.Context) error
+	ScaleDown(ctx context.Context, restoredDogus, restoredComponents []string) error
 	// ScaleUp finds all resources labeled with the scaledown scope label and restores
 	// the stored replica count. It retains the replicas label for recovery observation.
 	ScaleUp(ctx context.Context) error
@@ -52,6 +52,10 @@ type scaleManager interface {
 	AreWorkloadsReady(ctx context.Context) (bool, error)
 	// FinalizeScaleUp removes the stored replica labels after workload readiness was observed.
 	FinalizeScaleUp(ctx context.Context) error
+}
+
+type sareProtector interface {
+	ProtectSARE(ctx context.Context, restoredDogus, restoredComponents []string) error
 }
 
 type stateCollector interface {

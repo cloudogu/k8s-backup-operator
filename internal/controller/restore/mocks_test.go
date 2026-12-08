@@ -2605,20 +2605,29 @@ func (_m *mockCleanupManager) EXPECT() *mockCleanupManager_Expecter {
 }
 
 // Cleanup provides a mock function for the type mockCleanupManager
-func (_mock *mockCleanupManager) Cleanup(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec) error {
+func (_mock *mockCleanupManager) Cleanup(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec) (bool, error) {
 	ret := _mock.Called(ctx, restoreState, spec)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Cleanup")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, state.RestoreState, v1.RestoreSpec) error); ok {
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.RestoreState, v1.RestoreSpec) (bool, error)); ok {
+		return returnFunc(ctx, restoreState, spec)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.RestoreState, v1.RestoreSpec) bool); ok {
 		r0 = returnFunc(ctx, restoreState, spec)
 	} else {
-		r0 = ret.Error(0)
+		r0 = ret.Get(0).(bool)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(1).(func(context.Context, state.RestoreState, v1.RestoreSpec) error); ok {
+		r1 = returnFunc(ctx, restoreState, spec)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
 // mockCleanupManager_Cleanup_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Cleanup'
@@ -2657,12 +2666,12 @@ func (_c *mockCleanupManager_Cleanup_Call) Run(run func(ctx context.Context, res
 	return _c
 }
 
-func (_c *mockCleanupManager_Cleanup_Call) Return(err error) *mockCleanupManager_Cleanup_Call {
-	_c.Call.Return(err)
+func (_c *mockCleanupManager_Cleanup_Call) Return(done bool, err error) *mockCleanupManager_Cleanup_Call {
+	_c.Call.Return(done, err)
 	return _c
 }
 
-func (_c *mockCleanupManager_Cleanup_Call) RunAndReturn(run func(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec) error) *mockCleanupManager_Cleanup_Call {
+func (_c *mockCleanupManager_Cleanup_Call) RunAndReturn(run func(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec) (bool, error)) *mockCleanupManager_Cleanup_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -2815,16 +2824,16 @@ func (_c *mockScaleManager_FinalizeScaleUp_Call) RunAndReturn(run func(ctx conte
 }
 
 // ScaleDown provides a mock function for the type mockScaleManager
-func (_mock *mockScaleManager) ScaleDown(ctx context.Context) error {
-	ret := _mock.Called(ctx)
+func (_mock *mockScaleManager) ScaleDown(ctx context.Context, restoredDogus []string, restoredComponents []string) error {
+	ret := _mock.Called(ctx, restoredDogus, restoredComponents)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ScaleDown")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context) error); ok {
-		r0 = returnFunc(ctx)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []string, []string) error); ok {
+		r0 = returnFunc(ctx, restoredDogus, restoredComponents)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -2838,18 +2847,30 @@ type mockScaleManager_ScaleDown_Call struct {
 
 // ScaleDown is a helper method to define mock.On call
 //   - ctx context.Context
-func (_e *mockScaleManager_Expecter) ScaleDown(ctx any) *mockScaleManager_ScaleDown_Call {
-	return &mockScaleManager_ScaleDown_Call{Call: _e.mock.On("ScaleDown", ctx)}
+//   - restoredDogus []string
+//   - restoredComponents []string
+func (_e *mockScaleManager_Expecter) ScaleDown(ctx any, restoredDogus any, restoredComponents any) *mockScaleManager_ScaleDown_Call {
+	return &mockScaleManager_ScaleDown_Call{Call: _e.mock.On("ScaleDown", ctx, restoredDogus, restoredComponents)}
 }
 
-func (_c *mockScaleManager_ScaleDown_Call) Run(run func(ctx context.Context)) *mockScaleManager_ScaleDown_Call {
+func (_c *mockScaleManager_ScaleDown_Call) Run(run func(ctx context.Context, restoredDogus []string, restoredComponents []string)) *mockScaleManager_ScaleDown_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
+		var arg1 []string
+		if args[1] != nil {
+			arg1 = args[1].([]string)
+		}
+		var arg2 []string
+		if args[2] != nil {
+			arg2 = args[2].([]string)
+		}
 		run(
 			arg0,
+			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -2860,7 +2881,7 @@ func (_c *mockScaleManager_ScaleDown_Call) Return(err error) *mockScaleManager_S
 	return _c
 }
 
-func (_c *mockScaleManager_ScaleDown_Call) RunAndReturn(run func(ctx context.Context) error) *mockScaleManager_ScaleDown_Call {
+func (_c *mockScaleManager_ScaleDown_Call) RunAndReturn(run func(ctx context.Context, restoredDogus []string, restoredComponents []string) error) *mockScaleManager_ScaleDown_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -2912,6 +2933,105 @@ func (_c *mockScaleManager_ScaleUp_Call) Return(err error) *mockScaleManager_Sca
 }
 
 func (_c *mockScaleManager_ScaleUp_Call) RunAndReturn(run func(ctx context.Context) error) *mockScaleManager_ScaleUp_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// newMockSareProtector creates a new instance of mockSareProtector. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
+// The first argument is typically a *testing.T value.
+func newMockSareProtector(t interface {
+	mock.TestingT
+	Cleanup(func())
+}) *mockSareProtector {
+	if helper, ok := t.(interface{ Helper() }); ok {
+		helper.Helper()
+	}
+
+	mock := &mockSareProtector{}
+	mock.Mock.Test(t)
+
+	t.Cleanup(func() {
+		if helper, ok := t.(interface{ Helper() }); ok {
+			helper.Helper()
+		}
+		mock.AssertExpectations(t)
+	})
+
+	return mock
+}
+
+// mockSareProtector is an autogenerated mock type for the sareProtector type
+type mockSareProtector struct {
+	mock.Mock
+}
+
+type mockSareProtector_Expecter struct {
+	mock *mock.Mock
+}
+
+func (_m *mockSareProtector) EXPECT() *mockSareProtector_Expecter {
+	return &mockSareProtector_Expecter{mock: &_m.Mock}
+}
+
+// ProtectSARE provides a mock function for the type mockSareProtector
+func (_mock *mockSareProtector) ProtectSARE(ctx context.Context, restoredDogus []string, restoredComponents []string) error {
+	ret := _mock.Called(ctx, restoredDogus, restoredComponents)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ProtectSARE")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []string, []string) error); ok {
+		r0 = returnFunc(ctx, restoredDogus, restoredComponents)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// mockSareProtector_ProtectSARE_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ProtectSARE'
+type mockSareProtector_ProtectSARE_Call struct {
+	*mock.Call
+}
+
+// ProtectSARE is a helper method to define mock.On call
+//   - ctx context.Context
+//   - restoredDogus []string
+//   - restoredComponents []string
+func (_e *mockSareProtector_Expecter) ProtectSARE(ctx any, restoredDogus any, restoredComponents any) *mockSareProtector_ProtectSARE_Call {
+	return &mockSareProtector_ProtectSARE_Call{Call: _e.mock.On("ProtectSARE", ctx, restoredDogus, restoredComponents)}
+}
+
+func (_c *mockSareProtector_ProtectSARE_Call) Run(run func(ctx context.Context, restoredDogus []string, restoredComponents []string)) *mockSareProtector_ProtectSARE_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 []string
+		if args[1] != nil {
+			arg1 = args[1].([]string)
+		}
+		var arg2 []string
+		if args[2] != nil {
+			arg2 = args[2].([]string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *mockSareProtector_ProtectSARE_Call) Return(err error) *mockSareProtector_ProtectSARE_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *mockSareProtector_ProtectSARE_Call) RunAndReturn(run func(ctx context.Context, restoredDogus []string, restoredComponents []string) error) *mockSareProtector_ProtectSARE_Call {
 	_c.Call.Return(run)
 	return _c
 }
