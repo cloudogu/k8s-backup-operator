@@ -73,3 +73,65 @@ func TestRestoreIsOnlyFinishedWhenVeleroStoppedWorking(t *testing.T) {
 			"phase %q stopped and must be terminal", phase)
 	}
 }
+
+// observed is a provider restore as the reconciler passes it to RestoreCompletion.Observe; a nil child
+// has not been started yet.
+type observed struct {
+	name  string
+	child *velerov1.Restore
+}
+
+func completionOf(restores ...observed) RestoreCompletion {
+	var completion RestoreCompletion
+	for _, restore := range restores {
+		completion.Observe(restore.name, restore.child)
+	}
+	return completion
+}
+
+func veleroRestoreWithPhase(phase velerov1.RestorePhase) *velerov1.Restore {
+	return &velerov1.Restore{Status: velerov1.RestoreStatus{Phase: phase}}
+}
+
+func TestRestoreCompletionAggregatesTheProviderRestoresOfAllUnits(t *testing.T) {
+	tests := []struct {
+		name     string
+		restores []observed
+		want     RestoreObservation
+	}{
+		{name: "nothing observed", want: RestoreUnknown},
+		{name: "not started yet", restores: []observed{{"a", nil}, {"b", nil}}, want: RestorePending},
+		{name: "all new or not started", restores: []observed{{"a", veleroRestoreWithPhase(velerov1.RestorePhaseNew)}, {"b", nil}}, want: RestorePending},
+		{name: "one succeeded, one not started", restores: []observed{{"a", veleroRestoreWithPhase(velerov1.RestorePhaseCompleted)}, {"b", nil}}, want: RestoreRunning},
+		{name: "one failed, one running", restores: []observed{{"a", veleroRestoreWithPhase(velerov1.RestorePhaseFailed)}, {"b", veleroRestoreWithPhase(velerov1.RestorePhaseInProgress)}}, want: RestoreRunning},
+		{name: "one failed, one not started", restores: []observed{{"a", veleroRestoreWithPhase(velerov1.RestorePhaseFailed)}, {"b", nil}}, want: RestoreRunning},
+		{name: "one failed, one succeeded", restores: []observed{{"a", veleroRestoreWithPhase(velerov1.RestorePhasePartiallyFailed)}, {"b", veleroRestoreWithPhase(velerov1.RestorePhaseCompleted)}}, want: RestoreFailed},
+		{name: "all succeeded", restores: []observed{{"a", veleroRestoreWithPhase(velerov1.RestorePhaseCompleted)}, {"b", veleroRestoreWithPhase(velerov1.RestorePhaseCompleted)}}, want: RestoreSucceeded},
+		{name: "an unknown phase is never an outcome", restores: []observed{{"a", veleroRestoreWithPhase(velerov1.RestorePhaseCompleted)}, {"b", veleroRestoreWithPhase("UnknownVeleroPhase")}}, want: RestoreUnknown},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			completion := completionOf(test.restores...)
+
+			assert.Equal(t, test.want, completion.AggregatedObservation())
+		})
+	}
+}
+
+// The groups always follow the order failed, running, pending, unknown; within a group the provider
+// restores keep the order in which they were observed, which is the restore order of the units.
+func TestRestoreCompletionMessageListsTheUnfinishedRestoresGroupedByObservation(t *testing.T) {
+	completion := completionOf(
+		observed{"r-global-config", veleroRestoreWithPhase(velerov1.RestorePhaseCompleted)},
+		observed{"r-components", nil},
+		observed{"r-dogu-cas", veleroRestoreWithPhase(velerov1.RestorePhaseInProgress)},
+		observed{"r-dogu-ldap", veleroRestoreWithPhase(velerov1.RestorePhasePartiallyFailed)},
+		observed{"r-dogu-redmine", nil},
+	)
+
+	assert.Equal(t, "1 of 5 provider restores succeeded. Failed: r-dogu-ldap (PartiallyFailed). Running: r-dogu-cas (InProgress). Pending: r-components, r-dogu-redmine.",
+		completion.Message())
+	empty := RestoreCompletion{}
+	assert.Equal(t, "No provider restore was observed.", empty.Message())
+}

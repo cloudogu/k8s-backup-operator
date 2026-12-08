@@ -147,7 +147,7 @@ func TestAnExistingOwnedProviderChildSkipsThePreparationAndIsObservedInstead(t *
 		return reconciler.Reconcile
 	}
 	// with owned child
-	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, factory, restore, ownedRunningChild(restore, testLegacyUnit))
+	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, factory, restore, usableSourceBackup(), ownedRunningChild(restore, testLegacyUnit))
 
 	results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 2)
 
