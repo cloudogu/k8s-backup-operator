@@ -467,8 +467,8 @@ func (r *restoreReconciler) reportFailedPreparation(ctx context.Context, restore
 // waiting for them, so no worker is occupied while the provider runs. The next unit starts once the
 // previous one finished, successfully or not; a missing child is created again.
 func (r *restoreReconciler) ensureProviderRestore(ctx context.Context, restore *k8sv1.Restore) (*k8sv1.Restore, stageOutcome) {
-	// A provider restore already succeeded -> skip
-	if meta.IsStatusConditionTrue(restore.Status.Conditions, k8sv1.ConditionProviderSucceeded) {
+	// The provider restores already succeeded or failed -> skip
+	if hasProviderRestoreOutcome(restore) {
 		return restore, next()
 	}
 
@@ -526,10 +526,11 @@ func (r *restoreReconciler) startProviderRestore(ctx context.Context, restore *k
 // ensureProviderCompletion observes the provider restores of all units without blocking. The units are
 // restored one after another, so a provider restore that does not exist yet has not been started and
 // counts as pending. As long as the restores are not terminated, stop reconciliation and wait for the
-// next change on a child resource. Only the success of all provider restores continues the workflow; a
-// failure of any of them is terminal once all of them terminated.
+// next change on a child resource. Once all of them terminated, the outcome is persisted and the
+// workflow continues with the workload recovery, whether the provider restores succeeded or not: a
+// failed restore must not leave the ecosystem scaled down and in maintenance mode.
 func (r *restoreReconciler) ensureProviderCompletion(ctx context.Context, restore *k8sv1.Restore) (*k8sv1.Restore, stageOutcome) {
-	if meta.IsStatusConditionTrue(restore.Status.Conditions, k8sv1.ConditionProviderSucceeded) {
+	if hasProviderRestoreOutcome(restore) {
 		return restore, next()
 	}
 
@@ -550,7 +551,7 @@ func (r *restoreReconciler) ensureProviderCompletion(ctx context.Context, restor
 
 	status, reason, message := observeProviderRestoreState(completion)
 	if status == metav1.ConditionFalse {
-		return r.failOnProviderRestore(ctx, restore, message, reason)
+		return r.reportFailedProviderRestore(ctx, restore, message, reason)
 	}
 
 	if status == metav1.ConditionTrue {
@@ -594,41 +595,32 @@ func (r *restoreReconciler) ensureProviderCompletion(ctx context.Context, restor
 	return updated, retryAfter(providerObservationRecoveryDelay)
 }
 
-// failOnProviderRestore reports a terminally failed provider restore.
-func (r *restoreReconciler) failOnProviderRestore(ctx context.Context, restore *k8sv1.Restore, message, reason string) (*k8sv1.Restore, stageOutcome) {
+// reportFailedProviderRestore persists the failure of the provider restores. The failure is not
+// terminal yet: the restore stays undecided so that the following stages scale the workloads up
+// again and switch the maintenance mode off. The terminal outcome is written once the recovery
+// completed.
+func (r *restoreReconciler) reportFailedProviderRestore(ctx context.Context, restore *k8sv1.Restore, message, reason string) (*k8sv1.Restore, stageOutcome) {
 	r.recorder.Eventf(restore, nil, corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCompleteProviderRestore, "%s", message)
-	// Velero failing the restore is an outcome of this stage rather than an operator error.
-	logging.Info(ctx, "the velero restores failed", "message", message)
-
-	if err := r.maintenanceModeSwitch.Deactivate(ctx, false); err != nil {
-		logging.Error(ctx, err, "The maintenance mode could not be deactivated after a failed provider restore. Continuing anyways...")
-	}
-
-	updated, err := newConditionUpdater(r.k8sClient).setConditions(ctx, restore,
-		metav1.Condition{
-			Type:    k8sv1.ConditionProviderSucceeded,
-			Status:  metav1.ConditionFalse,
-			Reason:  reason,
-			Message: message,
-		},
-		metav1.Condition{
-			Type:    k8sv1.ConditionWorkloadsRecovered,
-			Status:  metav1.ConditionFalse,
-			Reason:  ReasonRecoveryNotAttemptedAfterProviderFailure,
-			Message: "The workloads were deliberately left scaled down because the provider restore failed.",
-		},
-		metav1.Condition{
-			Type:    k8sv1.ConditionSucceeded,
-			Status:  metav1.ConditionFalse,
-			Reason:  reason,
-			Message: message,
-		},
-	)
+	updated, err := newConditionUpdater(r.k8sClient).setConditions(ctx, restore, metav1.Condition{
+		Type:    k8sv1.ConditionProviderSucceeded,
+		Status:  metav1.ConditionFalse,
+		Reason:  reason,
+		Message: message,
+	})
 	if err != nil {
 		return restore, retryOnError(fmt.Errorf("failed to report the failed provider restore of restore %s: %w", restore.Name, err))
 	}
 
-	return updated, abort()
+	logging.Info(ctx, "the velero restores failed, recovering the workloads", "message", message)
+	logging.Debug(ctx, "Retrying restore reconciliation", "reason", "the failed provider restore state was persisted")
+	return updated, retryAfter(r.requeueDelay)
+}
+
+// hasProviderRestoreOutcome reports whether the provider restores already succeeded or failed, so
+// they are neither started nor observed again.
+func hasProviderRestoreOutcome(restore *k8sv1.Restore) bool {
+	condition := meta.FindStatusCondition(restore.Status.Conditions, k8sv1.ConditionProviderSucceeded)
+	return condition != nil && condition.Status != metav1.ConditionUnknown
 }
 
 // ensureDeletingStatus persists the deprecated scalar deleting status for consumers that have not

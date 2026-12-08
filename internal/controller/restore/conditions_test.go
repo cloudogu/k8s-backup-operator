@@ -87,7 +87,7 @@ func TestLegacyStatusForNeverRegressesAnObservedRestoreToNew(t *testing.T) {
 			restore: restoreWith(backupv1.RestoreStatusFailed, metav1.Condition{
 				Type:   backupv1.ConditionWorkloadsRecovered,
 				Status: metav1.ConditionFalse,
-				Reason: ReasonRecoveryNotAttemptedAfterProviderFailure,
+				Reason: ReasonWorkloadRecoveryFailed,
 			}),
 			want: backupv1.RestoreStatusFailed,
 		},

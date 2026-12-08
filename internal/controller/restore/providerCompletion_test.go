@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/cloudogu/k8s-backup-operator/internal/conditions"
 	"github.com/cloudogu/k8s-backup-operator/internal/controller/restore/state"
 )
 
@@ -97,7 +98,7 @@ func TestACompletedProviderRestoreResolvesItsMilestoneAndThenContinuesTheWorkflo
 	assertPersistedCondition(t, fixture.client, k8sv1.ConditionWorkloadsRecovered, metav1.ConditionUnknown, ReasonScaleUpInitiated)
 }
 
-func TestAFailedProviderRestoreIsTerminalWithoutRecoveringTheWorkloads(t *testing.T) {
+func TestAFailedProviderRestoreContinuesWithTheWorkloadRecovery(t *testing.T) {
 	for _, phase := range []velerov1.RestorePhase{
 		velerov1.RestorePhaseFailed,
 		velerov1.RestorePhaseFailedValidation,
@@ -107,13 +108,14 @@ func TestAFailedProviderRestoreIsTerminalWithoutRecoveringTheWorkloads(t *testin
 			restore := startableRestore()
 
 			recorderMock := newMockEventRecorder(t)
-			recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCompleteProviderRestore, "%s", mock.Anything).Return()
+			recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCompleteProviderRestore, "%s", mock.Anything).Return().Once()
 			maintenanceMock := newMockMaintenanceModeSwitch(t)
 			maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
-			maintenanceMock.EXPECT().Deactivate(t.Context(), false).Return(nil).Once()
+			scaleMock := newMockScaleManager(t)
+			scaleMock.EXPECT().ScaleUp(t.Context()).Return(nil).Once()
 
 			factory := func(fakeClient client.WithWatch) reconcileFunction {
-				reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, newMockScaleManager(t), nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
+				reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
 				reconciler.maintenanceModeSwitch = maintenanceMock
 
 				return reconciler.Reconcile
@@ -124,42 +126,20 @@ func TestAFailedProviderRestoreIsTerminalWithoutRecoveringTheWorkloads(t *testin
 
 			require.NoError(t, errs[0])
 			require.NoError(t, errs[1])
-			assert.Equal(t, ctrl.Result{}, results[0], "a terminal failure must not be requeued")
-			assert.Equal(t, ctrl.Result{}, results[1])
-			assert.Equal(t, []recordedClientAction{statusUpdateOf(restore), deleteOf(newRestoreLease(restore))}, fixture.clientActions.snapshot(),
-				"the failure must be reported exactly once, in one write")
+			assert.Equal(t, ctrl.Result{RequeueAfter: requeueAfterTest}, results[0], "the persisted failure must end the reconciliation")
+			assert.Equal(t, ctrl.Result{RequeueAfter: defaultRequeueDelay}, results[1], "the workflow continues with the recovery once the failure is stored")
+			assert.Equal(t, []recordedClientAction{statusUpdateOf(restore), statusUpdateOf(restore)}, fixture.clientActions.snapshot(),
+				"one milestone per reconciliation, and the child must never be written")
 
 			assertPersistedCondition(t, fixture.client, k8sv1.ConditionProviderSucceeded, metav1.ConditionFalse, ReasonProviderRestoreFailed)
-			assertPersistedCondition(t, fixture.client, k8sv1.ConditionWorkloadsRecovered, metav1.ConditionFalse, ReasonRecoveryNotAttemptedAfterProviderFailure)
-			assertPersistedCondition(t, fixture.client, k8sv1.ConditionSucceeded, metav1.ConditionFalse, ReasonProviderRestoreFailed)
+			assertPersistedCondition(t, fixture.client, k8sv1.ConditionWorkloadsRecovered, metav1.ConditionUnknown, ReasonScaleUpInitiated)
 			assertPersistedCondition(t, fixture.client, k8sv1.ConditionPrepared, metav1.ConditionTrue, ReasonPreparationCompleted)
+
+			stored := &k8sv1.Restore{}
+			require.NoError(t, fixture.client.Get(t.Context(), newRestoreRequest(testRestore).NamespacedName, stored))
+			assert.False(t, isTerminal(stored), "a failed provider restore must not end the restore before the workloads are recovered")
 		})
 	}
-}
-
-func TestAFailedProviderRestoreIsReportedEvenWhenTheMaintenanceModeStaysOn(t *testing.T) {
-	restore := startableRestore()
-
-	recorderMock := newMockEventRecorder(t)
-	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCompleteProviderRestore, "%s", mock.Anything).Return()
-	maintenanceMock := newMockMaintenanceModeSwitch(t)
-	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
-	maintenanceMock.EXPECT().Deactivate(t.Context(), false).Return(assert.AnError).Once()
-
-	factory := func(fakeClient client.WithWatch) reconcileFunction {
-		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
-		reconciler.maintenanceModeSwitch = maintenanceMock
-
-		return reconciler.Reconcile
-	}
-	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, factory, restore, usableSourceBackup(),
-		ownedChildInPhase(restore, velerov1.RestorePhaseFailed))
-
-	results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
-
-	require.NoError(t, errs[0])
-	assert.Equal(t, ctrl.Result{}, results[0])
-	assertPersistedCondition(t, fixture.client, k8sv1.ConditionSucceeded, metav1.ConditionFalse, ReasonProviderRestoreFailed)
 }
 
 func TestAnUnpersistableProviderRestoreStateIsRetried(t *testing.T) {
@@ -184,10 +164,9 @@ func TestAnUnreportableProviderRestoreFailureIsRetried(t *testing.T) {
 	restore := startableRestore()
 
 	recorderMock := newMockEventRecorder(t)
-	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCompleteProviderRestore, "%s", mock.Anything).Return()
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCompleteProviderRestore, "%s", mock.Anything).Return().Once()
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
 	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
-	maintenanceMock.EXPECT().Deactivate(t.Context(), false).Return(nil)
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
 		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
@@ -206,14 +185,24 @@ func TestAnUnreportableProviderRestoreFailureIsRetried(t *testing.T) {
 
 // A resolved milestone is the outcome, so the child is not read again — not even when it is gone.
 func TestAResolvedProviderRestoreIsNotObservedAgain(t *testing.T) {
-	restore := withProviderRestoreSuccess(startableRestore())
+	tests := []struct {
+		name    string
+		restore *k8sv1.Restore
+	}{
+		{name: "succeeded", restore: withProviderRestoreSuccess(startableRestore())},
+		{name: "failed", restore: withProviderRestoreFailure(startableRestore())},
+	}
 
-	reconciler := &restoreReconciler{namespace: testNamespace, k8sClient: newTestClient(t, interceptor.Funcs{}, restore)}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			reconciler := &restoreReconciler{namespace: testNamespace, k8sClient: newTestClient(t, interceptor.Funcs{}, test.restore)}
 
-	updated, outcome := reconciler.ensureProviderCompletion(t.Context(), restore)
+			updated, outcome := reconciler.ensureProviderCompletion(t.Context(), test.restore)
 
-	assert.Equal(t, next(), outcome)
-	assert.Equal(t, restore, updated)
+			assert.Equal(t, next(), outcome)
+			assert.Equal(t, test.restore, updated)
+		})
+	}
 }
 
 // The barrier stage reads the child first, so an unreadable child stops the reconciliation before this
@@ -327,24 +316,24 @@ func TestTheProviderRestoresOfAllUnitsAreAggregated(t *testing.T) {
 	}
 }
 
-func TestAFailedUnitIsTerminalOnceAllUnitsTerminated(t *testing.T) {
+func TestAFailedUnitIsReportedOnceAllUnitsTerminated(t *testing.T) {
 	restore := startableRestore()
 
 	wantMessage := "1 of 2 provider restores succeeded. Failed: test-restore-global-config (PartiallyFailed)."
 	recorderMock := newMockEventRecorder(t)
-	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCompleteProviderRestore, "%s", []any{wantMessage}).Return()
-	maintenanceMock := newMockMaintenanceModeSwitch(t)
-	maintenanceMock.EXPECT().Deactivate(t.Context(), false).Return(nil).Once()
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCompleteProviderRestore, "%s", []any{wantMessage}).Return().Once()
 	testClient := newTestClient(t, interceptor.Funcs{}, restore,
 		unitChildInPhase(restore, testGlobalConfigUnit, velerov1.RestorePhasePartiallyFailed),
 		unitChildInPhase(restore, testLdapUnit, velerov1.RestorePhaseCompleted))
 	reconciler := newUnitRestoreReconciler(t, testClient, recorderMock, restore)
-	reconciler.maintenanceModeSwitch = maintenanceMock
 
 	updated, outcome := reconciler.ensureProviderCompletion(t.Context(), restore)
 
-	assert.Equal(t, abort(), outcome)
-	assert.True(t, isTerminal(updated))
+	assert.Equal(t, retryAfter(requeueAfterTest), outcome)
+	assert.False(t, isTerminal(updated), "the restore is only decided after the workload recovery")
 	assertPersistedCondition(t, testClient, k8sv1.ConditionProviderSucceeded, metav1.ConditionFalse, ReasonProviderRestoreFailed)
-	assertPersistedCondition(t, testClient, k8sv1.ConditionSucceeded, metav1.ConditionFalse, ReasonProviderRestoreFailed)
+	assertPersistedCondition(t, testClient, k8sv1.ConditionSucceeded, metav1.ConditionUnknown, conditions.ReasonPending)
+	stored := &k8sv1.Restore{}
+	require.NoError(t, testClient.Get(t.Context(), client.ObjectKeyFromObject(restore), stored))
+	assert.Equal(t, wantMessage, meta.FindStatusCondition(stored.Status.Conditions, k8sv1.ConditionProviderSucceeded).Message)
 }

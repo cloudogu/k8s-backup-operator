@@ -56,11 +56,8 @@ const (
 	// ReasonWorkloadRecoveryCompleted marks a finished workload recovery: the workloads are scaled up
 	// again and the maintenance mode is switched off.
 	ReasonWorkloadRecoveryCompleted = "WorkloadRecoveryCompleted"
-	// ReasonWorkloadRecoveryFailed marks a failed workload recovery after provider success.
+	// ReasonWorkloadRecoveryFailed marks a failed workload recovery.
 	ReasonWorkloadRecoveryFailed = "WorkloadRecoveryFailed"
-	// ReasonRecoveryNotAttemptedAfterProviderFailure marks workloads that were deliberately not
-	// scaled up because the provider restore failed terminally.
-	ReasonRecoveryNotAttemptedAfterProviderFailure = "RecoveryNotAttemptedAfterProviderFailure"
 	// ReasonRestoreCompleted marks the successfully finished restore workflow.
 	ReasonRestoreCompleted = "RestoreCompleted"
 	// ReasonRestoreStarted marks a started restore workflow.
