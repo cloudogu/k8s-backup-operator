@@ -121,14 +121,15 @@ func TestEnsureProviderRestoreDeletedRetriesAnUnreadableChild(t *testing.T) {
 			return wrapped.Get(ctx, key, object, opts...)
 		},
 	}
-	reconciler := &restoreReconciler{k8sClient: newTestClientWithParent(t, failingChildGet, restore)}
+	testClient := newTestClientWithParent(t, failingChildGet, restore)
+	reconciler := &restoreReconciler{k8sClient: testClient, conditionUpdater: newConditionUpdater(testClient)}
 
 	updated, outcome := reconciler.ensureProviderRestoreDeleted(t.Context(), restore)
 
 	assert.Equal(t, restore, updated)
 	require.Error(t, outcome.err)
 	assert.ErrorIs(t, outcome.err, assert.AnError)
-	assert.ErrorContains(t, outcome.err, "failed to get provider restore of restore test-restore")
+	assert.ErrorContains(t, outcome.err, "failed to get legacy provider restore of restore test-restore")
 	assert.Equal(t, actionRetry, outcome.action)
 }
 
@@ -136,8 +137,10 @@ func TestEnsureProviderRestoreDeletedRetriesAFailedChildDeletion(t *testing.T) {
 	restore := deletedRestore()
 	restore.UID = testRestoreUID
 	child := ownedChild(restore, testLegacyUnit)
+	testClient := newTestClientWithParent(t, failingDelete(assert.AnError), restore, child)
 	reconciler := &restoreReconciler{
-		k8sClient: newTestClientWithParent(t, failingDelete(assert.AnError), restore, child),
+		k8sClient:        testClient,
+		conditionUpdater: newConditionUpdater(testClient),
 	}
 
 	updated, outcome := reconciler.ensureProviderRestoreDeleted(t.Context(), restore)
@@ -145,6 +148,6 @@ func TestEnsureProviderRestoreDeletedRetriesAFailedChildDeletion(t *testing.T) {
 	assert.Equal(t, restore, updated)
 	require.Error(t, outcome.err)
 	assert.ErrorIs(t, outcome.err, assert.AnError)
-	assert.ErrorContains(t, outcome.err, "failed to delete provider restore of restore test-restore")
+	assert.ErrorContains(t, outcome.err, "failed to delete provider restore(s) of restore test-restore")
 	assert.Equal(t, actionRetry, outcome.action)
 }

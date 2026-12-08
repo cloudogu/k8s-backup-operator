@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	v1 "github.com/cloudogu/k8s-backup-lib/applyconfiguration/api/v1"
 	"github.com/cloudogu/k8s-backup-operator/internal/leases"
 	serviceaccountv2 "github.com/cloudogu/k8s-serviceaccount-lib/v2/api/v2"
 
@@ -32,10 +33,11 @@ type objectWrites struct {
 	patches       int
 	deletes       int
 	statusUpdates int
+	applies       int
 }
 
 func (w objectWrites) total() int {
-	return w.creates + w.updates + w.patches + w.deletes + w.statusUpdates
+	return w.creates + w.updates + w.patches + w.deletes + w.statusUpdates + w.applies
 }
 
 // clientWrites records every mutating call the fake client saw, split by the object it targeted. The
@@ -91,6 +93,16 @@ func (w *clientWrites) interceptor() interceptor.Funcs {
 			w.forObject(object).statusUpdates++
 
 			return wrapped.SubResource(subResource).Update(ctx, object, opts...)
+		},
+		Apply: func(ctx context.Context, client client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
+			_, ok := obj.(*v1.RestoreApplyConfiguration)
+			if !ok {
+				return errors.New("object is not *v1.RestoreApplyConfiguration")
+			}
+
+			w.forObject(&k8sv1.Restore{}).applies++
+
+			return client.Apply(ctx, obj, opts...)
 		},
 	}
 }

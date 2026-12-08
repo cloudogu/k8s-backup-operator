@@ -48,7 +48,8 @@ func removeFinalizer(ctx context.Context, k8sClient k8sClient, restore *k8sv1.Re
 		return nil
 	}
 
-	if err := k8sClient.Update(ctx, restore); err != nil {
+	restoreApplyConfiguration := backupApply.Restore(restore.Name, restore.Namespace).WithLabels(restoreLabels()).WithFinalizers(restore.Finalizers...)
+	if err := k8sClient.Apply(ctx, restoreApplyConfiguration, client.FieldOwner("k8s-backup-operator")); err != nil {
 		return fmt.Errorf("failed to remove finalizer %s from restore: %w", finalizer, err)
 	}
 

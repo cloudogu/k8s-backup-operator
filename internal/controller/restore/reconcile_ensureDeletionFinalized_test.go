@@ -5,11 +5,13 @@ import (
 	"testing"
 
 	k8sv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
+	v1 "github.com/cloudogu/k8s-backup-lib/applyconfiguration/api/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
@@ -40,7 +42,7 @@ func TestEnsureDeletionFinalizedRemovesTheFinalizerAndLetsKubernetesDeleteTheRes
 
 	assert.Equal(t, restore, updated)
 	assert.Equal(t, abort(), outcome)
-	assert.Equal(t, 1, writes.parent.updates)
+	assert.Equal(t, 1, writes.parent.applies)
 	assert.Equal(t, 1, writes.total())
 
 	stored := &k8sv1.Restore{}
@@ -54,7 +56,9 @@ func TestEnsureDeletionFinalizedOnlyRemovesItsOwnFinalizer(t *testing.T) {
 	recorderMock := newMockEventRecorder(t)
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal,
 		k8sv1.DeleteEventReason, actionDeleteRestore, "Delete successful").Return()
-	testClient := newTestClientWithParent(t, interceptor.Funcs{}, restore)
+	testClient := newTestClient(t, interceptor.Funcs{})
+	configuration := v1.Restore(restore.Name, restore.Namespace).WithFinalizers(restore.Finalizers...)
+	require.NoError(t, testClient.Apply(t.Context(), configuration, client.FieldOwner("k8s-backup-operator")))
 	reconciler := &restoreReconciler{k8sClient: testClient, recorder: recorderMock}
 
 	_, outcome := reconciler.ensureDeletionFinalized(t.Context(), restore)
@@ -68,10 +72,10 @@ func TestEnsureDeletionFinalizedOnlyRemovesItsOwnFinalizer(t *testing.T) {
 
 func TestEnsureDeletionFinalizedRetriesAFailedFinalizerRemoval(t *testing.T) {
 	restore := deletedRestore()
-	updateAttempts := 0
+	applyAttempts := 0
 	failingFinalizerUpdate := interceptor.Funcs{
-		Update: func(_ context.Context, _ client.WithWatch, _ client.Object, _ ...client.UpdateOption) error {
-			updateAttempts++
+		Apply: func(ctx context.Context, client client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
+			applyAttempts++
 			return assert.AnError
 		},
 	}
@@ -92,7 +96,7 @@ func TestEnsureDeletionFinalizedRetriesAFailedFinalizerRemoval(t *testing.T) {
 	assert.ErrorContains(t, outcome.err, "failed to remove finalizer cloudogu-restore-finalizer from restore test-restore")
 	assert.Equal(t, actionRetry, outcome.action)
 	assert.Zero(t, outcome.requeueAfter)
-	assert.Equal(t, 1, updateAttempts)
+	assert.Equal(t, 1, applyAttempts)
 
 	stored := &k8sv1.Restore{}
 	require.NoError(t, testClient.Get(t.Context(), newRestoreRequest(testRestore).NamespacedName, stored))

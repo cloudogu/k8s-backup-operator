@@ -26,7 +26,7 @@ func TestEnsureDeletingStatusPersistsTheLegacyStatusAndEndsTheReconciliation(t *
 	restore := deletedRestore()
 	writes := &clientWrites{}
 	testClient := newTestClientWithParent(t, writes.interceptor(), restore)
-	reconciler := &restoreReconciler{k8sClient: testClient, requeueDelay: requeueAfterTest}
+	reconciler := &restoreReconciler{k8sClient: testClient, requeueDelay: requeueAfterTest, conditionUpdater: newConditionUpdater(testClient)}
 
 	updated, outcome := reconciler.ensureDeletingStatus(t.Context(), restore)
 
@@ -44,8 +44,10 @@ func TestEnsureDeletingStatusPersistsTheLegacyStatusAndEndsTheReconciliation(t *
 
 func TestEnsureDeletingStatusRetriesAFailedStatusWrite(t *testing.T) {
 	restore := deletedRestore()
+	testClient := newTestClientWithParent(t, failingStatusUpdate(assert.AnError), restore)
 	reconciler := &restoreReconciler{
-		k8sClient: newTestClientWithParent(t, failingStatusUpdate(assert.AnError), restore),
+		k8sClient:        testClient,
+		conditionUpdater: newConditionUpdater(testClient),
 	}
 
 	updated, outcome := reconciler.ensureDeletingStatus(t.Context(), restore)
