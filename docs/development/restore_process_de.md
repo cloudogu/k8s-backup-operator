@@ -42,6 +42,12 @@ Schlägt der Velero-Restore einer Unit fehl, setzt der Controller `ProviderSucce
 Wiederherstellung der Workloads trotzdem: Er skaliert sie wieder hoch und deaktiviert den Wartungsmodus, damit man sich
 am System anmelden und den Fehler analysieren kann. Erst danach setzt er `Succeeded=False`.
 
+Läuft der Timeout ab, während der Controller noch auf ein bereites Velero wartet, endet der Restore mit
+`Succeeded=False` und dem Grund `RestoreTimedOut`, ohne dass das System angefasst wurde. Sind die Velero-Restores beim
+Ablauf noch nicht entschieden, z. B. weil Velero nicht mehr läuft, startet er keine weiteren Units und setzt
+`ProviderSucceeded=False` mit dem Grund `ProviderRestoreTimedOut`. Danach folgt dieselbe Wiederherstellung der
+Workloads wie bei einem fehlgeschlagenen Velero-Restore.
+
 Sind die Workloads beim Ablauf des Timeouts noch nicht bereit, setzt der Controller `WorkloadsRecovered=False` mit dem Grund
 `WorkloadsReadinessTimedOut`. Er entfernt die temporären Replica-Labels trotzdem, deaktiviert den Wartungsmodus und
 beendet den Restore mit `Succeeded=False`. Ist zusätzlich ein Velero-Restore fehlgeschlagen, bleibt dieser der Grund

@@ -39,6 +39,12 @@ If Velero fails the restore of a unit, the controller sets `ProviderSucceeded=Fa
 nonetheless: it scales the workloads back up and deactivates maintenance mode, so that one can log in to the system and
 analyze the failure. Only then does it set `Succeeded=False`.
 
+If the timeout expires while the controller still waits for Velero to become ready, the restore ends with
+`Succeeded=False` and the reason `RestoreTimedOut` without touching the system. If the Velero restores are not decided
+when it expires, e.g. because Velero is no longer running, the controller starts no further units and sets
+`ProviderSucceeded=False` with the reason `ProviderRestoreTimedOut`. The same workload recovery as for a failed Velero
+restore follows.
+
 If the workloads are not ready when the timeout expires, the controller sets `WorkloadsRecovered=False` with the reason
 `WorkloadsReadinessTimedOut`. It still removes the temporary replica labels, deactivates maintenance mode and ends the
 restore with `Succeeded=False`. If a Velero restore failed as well, it stays the reason of `Succeeded`.

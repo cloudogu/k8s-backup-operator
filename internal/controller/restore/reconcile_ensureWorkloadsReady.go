@@ -46,7 +46,7 @@ func (r *restoreReconciler) handleWorkloadsNotReady(
 	restore *k8sv1.Restore,
 	condition *metav1.Condition,
 ) (*k8sv1.Restore, stageOutcome) {
-	if running := restoreRunningFor(restore, time.Now()); running >= r.restoreTimeout {
+	if running, timedOut := r.hasTimedOut(restore); timedOut {
 		return r.reportWorkloadsReadinessTimeout(ctx, restore, running)
 	}
 

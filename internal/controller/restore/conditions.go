@@ -47,6 +47,12 @@ const (
 	// ReasonProviderRestoreStateUnknown marks an owned provider restore whose state this operator
 	// does not know, for example after a provider upgrade added one. Such a state is never success.
 	ReasonProviderRestoreStateUnknown = "ProviderRestoreStateUnknown"
+	// ReasonProviderRestoreTimedOut marks provider restores that were not decided when the restore
+	// timeout expired.
+	ReasonProviderRestoreTimedOut = "ProviderRestoreTimedOut"
+	// ReasonRestoreTimedOut marks a restore whose timeout expired before the ecosystem was touched,
+	// e.g. because the provider never became ready.
+	ReasonRestoreTimedOut = "RestoreTimedOut"
 	// ReasonProviderRestoreConflict marks an existing provider restore of the expected name that
 	// this operator may not adopt because its identity metadata does not prove our ownership.
 	ReasonProviderRestoreConflict = "ProviderRestoreConflict"

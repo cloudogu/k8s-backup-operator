@@ -318,6 +318,9 @@ func (r *restoreReconciler) ensureProviderReady(ctx context.Context, restore *k8
 	}
 
 	if !readiness.Ready {
+		if _, timedOut := r.hasTimedOut(restore); timedOut {
+			return r.failOnUnreadyProviderTimeout(ctx, restore, readiness)
+		}
 		return r.reportUnreadyProvider(ctx, restore, readiness)
 	}
 
@@ -357,6 +360,36 @@ func (r *restoreReconciler) reportUnreadyProvider(ctx context.Context, restore *
 	logging.Debug(ctx, "Retrying restore reconciliation", "reason", "the provider is not ready")
 
 	return updated, retryAfter(r.requeueDelay)
+}
+
+// failOnUnreadyProviderTimeout ends a restore whose provider did not become ready before the restore
+// timeout expired. Nothing was touched yet, so the restore fails without a recovery.
+func (r *restoreReconciler) failOnUnreadyProviderTimeout(ctx context.Context, restore *k8sv1.Restore, readiness velero.Readiness) (*k8sv1.Restore, stageOutcome) {
+	message := fmt.Sprintf("The restore was not started: the provider did not become ready before the restore timeout of %s expired: %s",
+		r.restoreTimeout, readiness.Message)
+
+	updated, err := newConditionUpdater(r.k8sClient).setConditions(ctx, restore,
+		metav1.Condition{
+			Type:    k8sv1.ConditionPrepared,
+			Status:  metav1.ConditionFalse,
+			Reason:  readiness.Reason,
+			Message: readiness.Message,
+		},
+		metav1.Condition{
+			Type:    k8sv1.ConditionSucceeded,
+			Status:  metav1.ConditionFalse,
+			Reason:  ReasonRestoreTimedOut,
+			Message: message,
+		},
+	)
+	if err != nil {
+		return restore, retryOnError(fmt.Errorf("failed to report the timeout of restore %s: %w", restore.Name, err))
+	}
+
+	r.recorder.Eventf(restore, nil, corev1.EventTypeWarning, ReasonRestoreTimedOut, actionCheckProviderReadiness, "%s", message)
+	logging.Info(ctx, "restore failed, the provider did not become ready in time", "timeout", r.restoreTimeout, "reason", readiness.Reason)
+
+	return updated, abort()
 }
 
 // wasWaitingForProvider reports whether a previous pass stopped this restore at the provider gate.
@@ -487,6 +520,10 @@ func (r *restoreReconciler) ensureProviderRestore(ctx context.Context, restore *
 			return restore, retryOnError(fmt.Errorf("failed to read the provider restore of restore %s: %w", restore.Name, err))
 		}
 		if child == nil {
+			// After the timeout no further unit is started. The completion stage reports the timeout.
+			if _, timedOut := r.hasTimedOut(restore); timedOut {
+				return restore, next()
+			}
 			return r.startProviderRestore(ctx, restore, request)
 		}
 		// Do not create more restores, if there is still one in progress
@@ -555,6 +592,13 @@ func (r *restoreReconciler) ensureProviderCompletion(ctx context.Context, restor
 	status, reason, message := observeProviderRestoreState(completion)
 	if status == metav1.ConditionFalse {
 		return r.reportFailedProviderRestore(ctx, restore, message, reason)
+	}
+
+	// Undecided provider restores are not awaited after the timeout, e.g. because the provider is
+	// gone. They count as failed, so that the workloads are recovered.
+	if _, timedOut := r.hasTimedOut(restore); timedOut && status == metav1.ConditionUnknown {
+		message = fmt.Sprintf("The provider restores did not complete before the restore timeout of %s expired. %s", r.restoreTimeout, message)
+		return r.reportFailedProviderRestore(ctx, restore, message, ReasonProviderRestoreTimedOut)
 	}
 
 	if status == metav1.ConditionTrue {
@@ -628,6 +672,17 @@ func restoreRunningFor(restore *k8sv1.Restore, now time.Time) time.Duration {
 	}
 
 	return now.Sub(start.Time)
+}
+
+// hasTimedOut reports whether the restore timeout expired and how long the restore has been running.
+// A restore without start timestamp has not started and cannot time out.
+func (r *restoreReconciler) hasTimedOut(restore *k8sv1.Restore) (time.Duration, bool) {
+	if restore.Status.StartTimestamp.IsZero() || r.restoreTimeout <= 0 {
+		return 0, false
+	}
+
+	running := restoreRunningFor(restore, time.Now())
+	return running, running >= r.restoreTimeout
 }
 
 // hasProviderRestoreOutcome reports whether the provider restores already succeeded or failed, so
