@@ -304,6 +304,54 @@ func TestATransientStageFailureIsRetriedWithoutRepeatingAnEarlierDestructiveStag
 	assertSuccessfulCondition(t, fixture.client, restore.Name, metav1.ConditionTrue, ReasonRestoreCompleted)
 }
 
+func TestAFailedProviderRestoreRecoversTheWorkloadsBeforeTheRestoreFails(t *testing.T) {
+	restore := startableRestore()
+
+	scaleMock := newMockScaleManager(t)
+	scaleMock.EXPECT().ScaleUp(t.Context()).Return(nil).Times(5)
+	scaleMock.EXPECT().AreWorkloadsReady(t.Context()).Return(true, nil).Times(4)
+	scaleMock.EXPECT().FinalizeScaleUp(t.Context()).Return(nil).Times(3)
+	maintenanceMock := newMockMaintenanceModeSwitch(t)
+	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
+	maintenanceMock.EXPECT().Deactivate(t.Context(), false).Return(nil).Twice()
+	recorderMock := newMockEventRecorder(t)
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, ReasonProviderRestoreFailed, actionCompleteRestore, "Restore failed; the workloads were recovered").Once()
+	recorderMock.EXPECT().Eventf(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Maybe()
+	recorderMock.EXPECT().Eventf(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Maybe()
+
+	factory := func(fakeClient client.WithWatch) reconcileFunction {
+		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
+		reconciler.maintenanceModeSwitch = maintenanceMock
+
+		return reconciler.Reconcile
+	}
+	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, factory, restore, usableSourceBackup(),
+		ownedChildInPhase(restore, velerov1.RestorePhaseFailed))
+
+	results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 6)
+
+	for index := range results {
+		require.NoError(t, errs[index], "reconciliation %d", index+1)
+	}
+	for index := range 5 {
+		require.Equal(t, ctrl.Result{RequeueAfter: defaultRequeueDelay}, results[index], "stage %d must end its reconciliation", index+1)
+	}
+	require.Equal(t, ctrl.Result{}, results[5], "the decided restore must not be requeued")
+
+	require.Equal(t, []recordedClientAction{
+		statusUpdateOf(restore), // ProviderSucceeded=False
+		statusUpdateOf(restore), // ScaleUpInitiated
+		statusUpdateOf(restore), // WorkloadsReady
+		statusUpdateOf(restore), // ScaleUpFinalized
+		statusUpdateOf(restore), // MaintenanceModeDeactivated
+		statusUpdateOf(restore), // WorkloadsRecovered=True and Succeeded=False
+	}, fixture.clientActions.snapshot(), "the recovery runs once, and the child is never written")
+
+	assertPersistedCondition(t, fixture.client, backupv1.ConditionProviderSucceeded, metav1.ConditionFalse, ReasonProviderRestoreFailed)
+	assertPersistedCondition(t, fixture.client, backupv1.ConditionWorkloadsRecovered, metav1.ConditionTrue, ReasonWorkloadRecoveryCompleted)
+	assertSuccessfulCondition(t, fixture.client, restore.Name, metav1.ConditionFalse, ReasonProviderRestoreFailed)
+}
+
 func TestAConflictingConcurrentStatusWriteDuringReconciliationDropsNoCondition(t *testing.T) {
 	legacy := newParentRestore()
 	legacy.Status = backupv1.RestoreStatus{Status: backupv1.RestoreStatusCompleted}

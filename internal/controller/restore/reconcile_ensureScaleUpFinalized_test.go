@@ -14,7 +14,7 @@ import (
 )
 
 func TestScaleUpFinalizationPersistsItsProgressAndRequeues(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonWorkloadsReady)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWorkloadsReady)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().FinalizeScaleUp(t.Context()).Return(nil).Once()
@@ -33,7 +33,7 @@ func TestScaleUpFinalizationPersistsItsProgressAndRequeues(t *testing.T) {
 }
 
 func TestScaleUpFinalizationIsEnsuredAgainBeforeProceeding(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonScaleUpFinalized)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonScaleUpFinalized)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().FinalizeScaleUp(t.Context()).Return(nil).Once()
@@ -50,7 +50,7 @@ func TestScaleUpFinalizationIsEnsuredAgainBeforeProceeding(t *testing.T) {
 }
 
 func TestFailedScaleUpFinalizationReportsRecoveryFalseAndRetries(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonWorkloadsReady)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWorkloadsReady)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().FinalizeScaleUp(t.Context()).Return(assert.AnError).Once()
@@ -83,7 +83,7 @@ func TestFailedScaleUpFinalizationReportsRecoveryFalseAndRetries(t *testing.T) {
 }
 
 func TestUnpersistableScaleUpFinalizationIsRetried(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonWorkloadsReady)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWorkloadsReady)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().FinalizeScaleUp(t.Context()).Return(nil).Once()

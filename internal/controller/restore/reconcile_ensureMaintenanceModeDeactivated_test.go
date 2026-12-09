@@ -13,7 +13,7 @@ import (
 )
 
 func TestMaintenanceModeDeactivationPersistsItsProgressAndRequeues(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonScaleUpFinalized)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonScaleUpFinalized)
 
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
 	maintenanceMock.EXPECT().Deactivate(t.Context(), false).Return(nil).Once()
@@ -34,7 +34,7 @@ func TestMaintenanceModeDeactivationPersistsItsProgressAndRequeues(t *testing.T)
 }
 
 func TestMaintenanceModeDeactivationIsEnsuredAgainBeforeProceeding(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonMaintenanceModeDeactivated)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonMaintenanceModeDeactivated)
 	recorderMock := newMockEventRecorder(t)
 	recorderMock.EXPECT().Eventf(restore, nil, corev1.EventTypeNormal, ReasonMaintenanceModeDeactivated, actionDeactivateMaintenanceMode, "Maintenance mode deactivated").Once()
 
@@ -54,7 +54,7 @@ func TestMaintenanceModeDeactivationIsEnsuredAgainBeforeProceeding(t *testing.T)
 }
 
 func TestFailedMaintenanceModeDeactivationUsesBackoffWithoutChangingProgress(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonScaleUpFinalized)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonScaleUpFinalized)
 	recorderMock := newMockEventRecorder(t)
 	recorderMock.EXPECT().Eventf(restore, nil, corev1.EventTypeWarning, ReasonMaintenanceModeDeactivated, actionDeactivateMaintenanceMode, "Failed to deactivate maintenance mode after restore").Once()
 
@@ -76,7 +76,7 @@ func TestFailedMaintenanceModeDeactivationUsesBackoffWithoutChangingProgress(t *
 }
 
 func TestUnpersistableMaintenanceModeDeactivationIsRetried(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonScaleUpFinalized)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonScaleUpFinalized)
 	recorderMock := newMockEventRecorder(t)
 	recorderMock.EXPECT().Eventf(restore, nil, corev1.EventTypeWarning, ReasonMaintenanceModeDeactivated, actionDeactivateMaintenanceMode, "Failed to persist maintenance mode deactivation for restore").Once()
 

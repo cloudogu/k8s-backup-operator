@@ -65,7 +65,7 @@ func TestScaleUpInitiationIsEnsuredAgainBeforeProceeding(t *testing.T) {
 }
 
 func TestScaleUpInitiationDoesNotResetFinalizedRecoveryProgress(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonScaleUpFinalized)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonScaleUpFinalized)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().ScaleUp(t.Context()).Return(nil).Once()

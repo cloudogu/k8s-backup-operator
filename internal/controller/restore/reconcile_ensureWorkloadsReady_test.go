@@ -12,7 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
-func restoreWithWorkloadRecoveryReason(reason string) *k8sv1.Restore {
+func restoreWithWorkloadRecoveryStatusUnknownAndReason(reason string) *k8sv1.Restore {
 	restore := recoverableRestore()
 	applyConditions(restore, []metav1.Condition{{
 		Type:    k8sv1.ConditionWorkloadsRecovered,
@@ -25,7 +25,7 @@ func restoreWithWorkloadRecoveryReason(reason string) *k8sv1.Restore {
 }
 
 func TestWorkloadsNotReadyPersistWaitingReasonAndRequeue(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonScaleUpInitiated)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonScaleUpInitiated)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().AreWorkloadsReady(t.Context()).Return(false, nil).Once()
@@ -44,7 +44,7 @@ func TestWorkloadsNotReadyPersistWaitingReasonAndRequeue(t *testing.T) {
 }
 
 func TestWorkloadsStillNotReadyRequeueWithoutAnotherStatusWrite(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonWaitingForWorkloads)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWaitingForWorkloads)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().AreWorkloadsReady(t.Context()).Return(false, nil).Once()
@@ -61,7 +61,7 @@ func TestWorkloadsStillNotReadyRequeueWithoutAnotherStatusWrite(t *testing.T) {
 }
 
 func TestReadyWorkloadsPersistReadyReasonAndRequeue(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonWaitingForWorkloads)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWaitingForWorkloads)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().AreWorkloadsReady(t.Context()).Return(true, nil).Once()
@@ -77,7 +77,7 @@ func TestReadyWorkloadsPersistReadyReasonAndRequeue(t *testing.T) {
 }
 
 func TestPersistedReadyReasonIsRecheckedBeforeProceeding(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonWorkloadsReady)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWorkloadsReady)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().AreWorkloadsReady(t.Context()).Return(true, nil).Once()
@@ -94,7 +94,7 @@ func TestPersistedReadyReasonIsRecheckedBeforeProceeding(t *testing.T) {
 }
 
 func TestWorkloadReadinessDoesNotResetFinalizedRecoveryProgress(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonScaleUpFinalized)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonScaleUpFinalized)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().AreWorkloadsReady(t.Context()).Return(true, nil).Once()
@@ -110,7 +110,7 @@ func TestWorkloadReadinessDoesNotResetFinalizedRecoveryProgress(t *testing.T) {
 }
 
 func TestWorkloadReadinessRegressionReturnsToWaiting(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonWorkloadsReady)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWorkloadsReady)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().AreWorkloadsReady(t.Context()).Return(false, nil).Once()
@@ -124,7 +124,7 @@ func TestWorkloadReadinessRegressionReturnsToWaiting(t *testing.T) {
 }
 
 func TestWorkloadReadinessObservationErrorUsesBackoffWithoutChangingStatus(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonWaitingForWorkloads)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWaitingForWorkloads)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().AreWorkloadsReady(t.Context()).Return(false, assert.AnError).Once()
@@ -143,7 +143,7 @@ func TestWorkloadReadinessObservationErrorUsesBackoffWithoutChangingStatus(t *te
 }
 
 func TestUnpersistableWorkloadReadinessIsRetried(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonWaitingForWorkloads)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWaitingForWorkloads)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().AreWorkloadsReady(t.Context()).Return(true, nil).Once()
