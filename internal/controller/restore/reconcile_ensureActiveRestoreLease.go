@@ -55,6 +55,17 @@ func (r *restoreReconciler) ensureActiveRestoreLease(ctx context.Context, restor
 }
 
 func (r *restoreReconciler) continueWithAcquiredLease(ctx context.Context, restore *k8sv1.Restore) (*k8sv1.Restore, stageOutcome) {
+	// The restore timeout is measured from the start timestamp. It is set when the lease is held for
+	// the first time, so the wait for another operation does not count.
+	if restore.Status.StartTimestamp.IsZero() {
+		updated, err := newConditionUpdater(r.k8sClient).setStartTimestamp(ctx, restore, metav1.Now())
+		if err != nil {
+			return restore, retryOnError(fmt.Errorf("failed to persist the start timestamp of restore %s: %w", restore.Name, err))
+		}
+		logging.Debug(ctx, "Retrying restore reconciliation", "reason", "the start timestamp was persisted")
+		return updated, retryAfter(defaultRequeueDelay)
+	}
+
 	condition := findSuccessfulCondition(restore)
 	if condition == nil || (condition.Reason != ReasonWaitingForActiveRestore && condition.Reason != ReasonInvalidRestoreLease) {
 		return restore, next()

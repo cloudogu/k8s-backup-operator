@@ -18,9 +18,9 @@ import (
 // controller-runtime backoff. Readiness is checked again even after its reason was persisted, so a
 // workload that regressed cannot let the workflow proceed.
 //
-// The wait is limited by the workload readiness timeout, measured from the end of the provider
-// restores. Once it expired, the recovery continues without the workloads, so that the maintenance
-// mode is switched off and the restore ends as failed instead of reconciling forever.
+// The wait is limited by the restore timeout, measured from the start of the restore. Once it
+// expired, the recovery continues without the workloads, so that the maintenance mode is switched
+// off and the restore ends as failed instead of reconciling forever.
 func (r *restoreReconciler) ensureWorkloadsReady(
 	ctx context.Context,
 	restore *k8sv1.Restore,
@@ -46,8 +46,8 @@ func (r *restoreReconciler) handleWorkloadsNotReady(
 	restore *k8sv1.Restore,
 	condition *metav1.Condition,
 ) (*k8sv1.Restore, stageOutcome) {
-	if waited := r.workloadRecoveryDuration(restore); waited >= r.workloadReadinessTimeout {
-		return r.reportWorkloadsReadinessTimeout(ctx, restore, waited)
+	if running := restoreRunningFor(restore, time.Now()); running >= r.restoreTimeout {
+		return r.reportWorkloadsReadinessTimeout(ctx, restore, running)
 	}
 
 	if condition != nil &&
@@ -108,21 +108,15 @@ func (r *restoreReconciler) handleWorkloadsReady(
 	return updated, retryAfter(defaultRequeueDelay)
 }
 
-// workloadRecoveryDuration measures the workload recovery from the end of the provider restores,
-// because the WorkloadsRecovered condition is Unknown since the restore started.
-func (r *restoreReconciler) workloadRecoveryDuration(restore *k8sv1.Restore) time.Duration {
-	return conditions.ElapsedInCurrentStatus(restore.Status.Conditions, k8sv1.ConditionProviderSucceeded, time.Now())
-}
-
 // reportWorkloadsReadinessTimeout persists that the workloads did not become ready in time. The
 // following stages finalize the scale-up and switch the maintenance mode off nonetheless, so that the
 // ecosystem is accessible again, and the restore ends as failed.
 func (r *restoreReconciler) reportWorkloadsReadinessTimeout(
 	ctx context.Context,
 	restore *k8sv1.Restore,
-	waited time.Duration,
+	running time.Duration,
 ) (*k8sv1.Restore, stageOutcome) {
-	message := fmt.Sprintf("The workloads did not reach their target replica count and availability within %s.", r.workloadReadinessTimeout)
+	message := fmt.Sprintf("The workloads did not reach their target replica count and availability before the restore timeout of %s expired.", r.restoreTimeout)
 	updated, err := newConditionUpdater(r.k8sClient).setConditions(ctx, restore, metav1.Condition{
 		Type:    k8sv1.ConditionWorkloadsRecovered,
 		Status:  metav1.ConditionFalse,
@@ -139,7 +133,7 @@ func (r *restoreReconciler) reportWorkloadsReadinessTimeout(
 
 	r.recorder.Eventf(restore, nil, corev1.EventTypeWarning, ReasonWorkloadsReadinessTimedOut, actionRecoverWorkloads, "%s", message)
 	logging.Info(ctx, "the workloads did not become ready in time, continuing the recovery without them",
-		"timeout", r.workloadReadinessTimeout, "waited", conditions.FormatWaitDuration(waited))
+		"timeout", r.restoreTimeout, "running for", conditions.FormatWaitDuration(running))
 	logging.Debug(ctx, "Retrying restore reconciliation", "reason", "the workload readiness timeout was persisted")
 	return updated, retryAfter(defaultRequeueDelay)
 }

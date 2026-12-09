@@ -30,7 +30,7 @@ const requeueAfterTest = time.Duration(5) * time.Second
 func TestNewRestoreReconciler(t *testing.T) {
 	t.Run("should create restore reconciler", func(t *testing.T) {
 		// when
-		actual := NewRestoreReconciler(nil, nil, "default", nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testWorkloadReadinessTimeout)
+		actual := NewRestoreReconciler(nil, nil, "default", nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout)
 
 		// then
 		assert.NotNil(t, actual)

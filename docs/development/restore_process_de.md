@@ -15,6 +15,10 @@ als Sicherheitsnetz.
 
 ## Ablauf eines Restores
 
+Der gesamte Restore ist durch `RESTORE_TIMEOUT_MINUTES` begrenzt (Standard: 60 Minuten). Gemessen wird ab
+`status.startTimestamp`, den der Controller setzt, sobald der Restore das Lease hält. Das Warten auf ein anderes Backup
+oder einen anderen Restore zählt also nicht mit.
+
 1. Der Controller initialisiert die Conditions `Succeeded`, `Prepared`, `ProviderSucceeded` und `WorkloadsRecovered`
    mit `Unknown`, setzt Finalizer und Labels und übernimmt das
    [gemeinsame Backup-/Restore-Lease](parallel_access_de.md).
@@ -27,8 +31,7 @@ als Sicherheitsnetz.
 4. Er erstellt die Velero-Restores der Units und wartet auf ihre Ergebnisse (`ProviderSucceeded`).
 5. Er skaliert die Workloads wieder hoch, wartet bis sie bereit sind, entfernt die temporären Replica-Labels und
    deaktiviert den Wartungsmodus. Erst dann setzt er `WorkloadsRecovered=True` und `Succeeded=True`, womit das Lease
-   frei wird. Auf die Workloads wartet er höchstens so lange, wie `RESTORE_WORKLOAD_READINESS_TIMEOUT_MINUTES` angibt
-   (Standard: 30 Minuten), gemessen ab dem Ende der Velero-Restores.
+   frei wird.
 
 Die Vorbereitung läuft nur einmal: Ist `Prepared=True` gesetzt oder existiert ein Velero-Restore, mit diesem Restore
 als Owner, werden Vorbereitung und Prüfungen übersprungen.
@@ -39,7 +42,7 @@ Schlägt der Velero-Restore einer Unit fehl, setzt der Controller `ProviderSucce
 Wiederherstellung der Workloads trotzdem: Er skaliert sie wieder hoch und deaktiviert den Wartungsmodus, damit man sich
 am System anmelden und den Fehler analysieren kann. Erst danach setzt er `Succeeded=False`.
 
-Werden die Workloads nicht innerhalb des Timeouts bereit, setzt der Controller `WorkloadsRecovered=False` mit dem Grund
+Sind die Workloads beim Ablauf des Timeouts noch nicht bereit, setzt der Controller `WorkloadsRecovered=False` mit dem Grund
 `WorkloadsReadinessTimedOut`. Er entfernt die temporären Replica-Labels trotzdem, deaktiviert den Wartungsmodus und
 beendet den Restore mit `Succeeded=False`. Ist zusätzlich ein Velero-Restore fehlgeschlagen, bleibt dieser der Grund
 von `Succeeded`.

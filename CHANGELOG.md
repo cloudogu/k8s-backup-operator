@@ -28,8 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [#215] Wait for restore completion with units.
   - [#221] Scale the workloads up and deactivate the maintenance mode even if a provider restore failed, so that the
     system is accessible for an analysis. The restore fails afterward.
-  - [#221] Stop waiting for the workloads of a restore after `RESTORE_WORKLOAD_READINESS_TIMEOUT_MINUTES` (chart value
-    `restore.workloadReadinessTimeoutMinutes`, default: 30). The maintenance mode is deactivated and the restore fails.
+  - [#221] Limit a restore to `RESTORE_TIMEOUT_MINUTES` (chart value `restore.timeoutMinutes`, default: 60), measured
+    from the new `status.startTimestamp` that is set once the restore holds the lease. Workloads that are not ready
+    when it expires are no longer awaited: the maintenance mode is deactivated and the restore fails.
 
 ## [v3.5.1] - 2026-09-22
 ### Changed

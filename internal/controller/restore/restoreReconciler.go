@@ -62,40 +62,40 @@ func NewRestoreReconciler(
 	requeueDelay time.Duration,
 	backupStorageName string,
 	providerDeploymentName string,
-	workloadReadinessTimeout time.Duration,
+	restoreTimeout time.Duration,
 ) *restoreReconciler {
 	return &restoreReconciler{
-		k8sClient:                k8sClient,
-		recorder:                 recorder,
-		namespace:                namespace,
-		cleanup:                  cleanup,
-		scaleManager:             scaleManager,
-		sareProtector:            sareProtector,
-		maintenanceModeSwitch:    repository.NewMaintenanceModeAdapter("k8s-backup-operator", k8sClient, namespace),
-		stateCollector:           state.NewCollector(k8sClient),
-		requeueDelay:             requeueDelay,
-		backupStorageName:        backupStorageName,
-		providerDeploymentName:   providerDeploymentName,
-		workloadReadinessTimeout: workloadReadinessTimeout,
-		conditionUpdater:         newConditionUpdater(k8sClient),
+		k8sClient:              k8sClient,
+		recorder:               recorder,
+		namespace:              namespace,
+		cleanup:                cleanup,
+		scaleManager:           scaleManager,
+		sareProtector:          sareProtector,
+		maintenanceModeSwitch:  repository.NewMaintenanceModeAdapter("k8s-backup-operator", k8sClient, namespace),
+		stateCollector:         state.NewCollector(k8sClient),
+		requeueDelay:           requeueDelay,
+		backupStorageName:      backupStorageName,
+		providerDeploymentName: providerDeploymentName,
+		restoreTimeout:         restoreTimeout,
+		conditionUpdater:       newConditionUpdater(k8sClient),
 	}
 }
 
 // restoreReconciler reconciles a Restore object
 type restoreReconciler struct {
-	k8sClient                k8sClient
-	recorder                 eventRecorder
-	namespace                string
-	cleanup                  cleanupManager
-	scaleManager             scaleManager
-	sareProtector            sareProtector
-	maintenanceModeSwitch    maintenanceModeSwitch
-	requeueDelay             time.Duration
-	backupStorageName        string
-	providerDeploymentName   string
-	workloadReadinessTimeout time.Duration
-	conditionUpdater         *conditionUpdater
-	stateCollector           stateCollector
+	k8sClient              k8sClient
+	recorder               eventRecorder
+	namespace              string
+	cleanup                cleanupManager
+	scaleManager           scaleManager
+	sareProtector          sareProtector
+	maintenanceModeSwitch  maintenanceModeSwitch
+	requeueDelay           time.Duration
+	backupStorageName      string
+	providerDeploymentName string
+	restoreTimeout         time.Duration
+	conditionUpdater       *conditionUpdater
+	stateCollector         stateCollector
 }
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
@@ -617,6 +617,17 @@ func (r *restoreReconciler) reportFailedProviderRestore(ctx context.Context, res
 	logging.Info(ctx, "the velero restores failed, recovering the workloads", "message", message)
 	logging.Debug(ctx, "Retrying restore reconciliation", "reason", "the failed provider restore state was persisted")
 	return updated, retryAfter(r.requeueDelay)
+}
+
+// restoreRunningFor measures the restore from its start timestamp, which is set once the restore
+// acquired the backup/restore lease. A restore without one has not started yet and reports zero.
+func restoreRunningFor(restore *k8sv1.Restore, now time.Time) time.Duration {
+	start := restore.Status.StartTimestamp
+	if start.IsZero() || now.Before(start.Time) {
+		return 0
+	}
+
+	return now.Sub(start.Time)
 }
 
 // hasProviderRestoreOutcome reports whether the provider restores already succeeded or failed, so

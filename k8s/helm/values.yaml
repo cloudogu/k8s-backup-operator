@@ -42,6 +42,6 @@ backup:
   requeueTime: "5"
   backupStorageName: "default"
 restore:
-  # Minutes a restore waits for the restored workloads to become ready. Afterwards the maintenance mode is switched off
-  # and the restore fails.
-  workloadReadinessTimeoutMinutes: "30"
+  # Minutes a restore may take from its start until it is finished. Afterwards the maintenance mode is switched off and
+  # the restore fails.
+  timeoutMinutes: "60"

@@ -126,6 +126,28 @@ func recordConditionUpdateMetrics(result conditionUpdateResult) {
 	}
 }
 
+// setStartTimestamp persists the start timestamp of the restore. A start timestamp that is already
+// set is kept, so a concurrent writer cannot move the start of the restore timeout.
+func (u *conditionUpdater) setStartTimestamp(ctx context.Context, restore *k8sv1.Restore, start metav1.Time) (*k8sv1.Restore, error) {
+	updated := &k8sv1.Restore{}
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if err := u.client.Get(ctx, client.ObjectKeyFromObject(restore), updated); err != nil {
+			return err
+		}
+		if !updated.Status.StartTimestamp.IsZero() {
+			return nil
+		}
+
+		updated.Status.StartTimestamp = start
+		return u.client.Status().Update(ctx, updated)
+	})
+	if err != nil {
+		return restore, fmt.Errorf("failed to update status of restore %q: %w", restore.Name, err)
+	}
+
+	return updated, nil
+}
+
 // setConditionsFromLegacyStatus persists the Succeeded condition derived from the deprecated
 // scalar status of a Restore created by an older operator, so that the interpretation has to happen
 // only once.

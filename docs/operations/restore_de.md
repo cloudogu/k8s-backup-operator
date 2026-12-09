@@ -16,13 +16,14 @@ werden Ressourcen in diesem Namensraum, die für den Sicherungsprozess irrelevan
 Dies ist besonders notwendig
 da installierte Dogus, die nicht in der Sicherung enthalten sind, nicht mehr funktionieren würden, weil die Sicherung ihre Datenbank nicht enthält.
 
-## Timeout beim Hochfahren der Workloads
+## Timeout eines Restores
 
-Nach dem Einspielen skaliert der Operator die Workloads wieder hoch und wartet, bis sie bereit sind. Werden sie nicht
-innerhalb von `restore.workloadReadinessTimeoutMinutes` (Helm-Value, Umgebungsvariable
-`RESTORE_WORKLOAD_READINESS_TIMEOUT_MINUTES`, Standard: 30 Minuten) bereit, schaltet der Operator den Wartungsmodus
-trotzdem aus und der Restore schlägt fehl. So bleibt das System erreichbar und der Fehler kann analysiert werden.
-Starten Dogus nach einem Restore regulär länger, z. B. wegen Datenbank-Migrationen, sollte der Wert erhöht werden.
+Ein Restore darf höchstens `restore.timeoutMinutes` (Helm-Value, Umgebungsvariable `RESTORE_TIMEOUT_MINUTES`,
+Standard: 60 Minuten) dauern. Gemessen wird ab dem Start des Restores (`status.startTimestamp`); das Warten auf ein
+laufendes Backup oder einen anderen Restore zählt nicht mit. Sind die Workloads beim Ablauf noch nicht bereit, schaltet
+der Operator den Wartungsmodus trotzdem aus und der Restore schlägt fehl. So bleibt das System erreichbar und der Fehler
+kann analysiert werden. Dauern Restores regulär länger, z. B. wegen großer Volumes oder Datenbank-Migrationen beim
+Start der Dogus, sollte der Wert erhöht werden.
 
 ## Backup nach einem Restore starten
 

@@ -97,7 +97,7 @@ func (r *restoreReconciler) completeUnrecoveredRestore(
 	provider *metav1.Condition,
 ) (*k8sv1.Restore, stageOutcome) {
 	reason := ReasonWorkloadsReadinessTimedOut
-	message := fmt.Sprintf("The workloads did not become ready within %s. The maintenance mode was switched off.", r.workloadReadinessTimeout)
+	message := fmt.Sprintf("The workloads did not become ready before the restore timeout of %s expired. The maintenance mode was switched off.", r.restoreTimeout)
 	if provider != nil && provider.Status == metav1.ConditionFalse {
 		reason = provider.Reason
 		message = fmt.Sprintf("The provider restore failed: %s %s", provider.Message, message)

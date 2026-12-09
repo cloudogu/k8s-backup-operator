@@ -16,13 +16,14 @@ resources in this namespace which are irrelevant to the backup process are remov
 This is especially necessary
 as installed dogus not included in the backup would be broken because the backup does not contain their database.
 
-## Timeout while starting the workloads
+## Restore timeout
 
-After restoring, the operator scales the workloads back up and waits until they are ready. If they do not become ready
-within `restore.workloadReadinessTimeoutMinutes` (Helm value, environment variable
-`RESTORE_WORKLOAD_READINESS_TIMEOUT_MINUTES`, default: 30 minutes), the operator switches maintenance mode off anyway
-and the restore fails. This keeps the system accessible, so the failure can be analyzed. If dogus regularly take longer
-to start after a restore, e.g. because of database migrations, raise the value.
+A restore may take at most `restore.timeoutMinutes` (Helm value, environment variable `RESTORE_TIMEOUT_MINUTES`,
+default: 60 minutes). It is measured from the start of the restore (`status.startTimestamp`); waiting for a running
+backup or another restore does not count. If the workloads are not ready when it expires, the operator switches
+maintenance mode off anyway and the restore fails. This keeps the system accessible, so the failure can be analyzed. If
+restores regularly take longer, e.g. because of large volumes or database migrations while the dogus start, raise the
+value.
 
 ## Starting a backup after a restore
 

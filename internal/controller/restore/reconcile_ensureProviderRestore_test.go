@@ -29,7 +29,7 @@ func newUnitRestoreReconciler(t *testing.T, k8sClient k8sClient, recorder eventR
 
 	collectorMock := newMockStateCollector(t)
 	collectorMock.EXPECT().Collect(t.Context(), restore).Return(globalConfigAndLdapUnits(), nil)
-	reconciler := NewRestoreReconciler(k8sClient, recorder, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testWorkloadReadinessTimeout)
+	reconciler := NewRestoreReconciler(k8sClient, recorder, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout)
 	reconciler.stateCollector = collectorMock
 
 	return reconciler

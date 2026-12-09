@@ -11,18 +11,16 @@ import (
 	"github.com/stretchr/testify/require"
 	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
-// withProviderRestoreEndedAgo moves the end of the provider restores into the past, which is where
-// the workload readiness timeout is measured from.
-func withProviderRestoreEndedAgo(restore *k8sv1.Restore, ago time.Duration) *k8sv1.Restore {
-	condition := meta.FindStatusCondition(restore.Status.Conditions, k8sv1.ConditionProviderSucceeded)
-	condition.LastTransitionTime = metav1.NewTime(time.Now().Add(-ago))
+// withRestoreStartedAgo moves the start of the restore into the past, which is where the restore
+// timeout is measured from.
+func withRestoreStartedAgo(restore *k8sv1.Restore, ago time.Duration) *k8sv1.Restore {
+	restore.Status.StartTimestamp = metav1.NewTime(time.Now().Add(-ago))
 
 	return restore
 }
@@ -44,17 +42,17 @@ func timedOutRestore() *k8sv1.Restore {
 }
 
 func TestWorkloadsNotReadyAfterTheTimeoutPersistTheTimeoutAndRequeue(t *testing.T) {
-	restore := withProviderRestoreEndedAgo(
-		restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWaitingForWorkloads), testWorkloadReadinessTimeout+time.Minute)
+	restore := withRestoreStartedAgo(
+		restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWaitingForWorkloads), testRestoreTimeout+time.Minute)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().AreWorkloadsReady(t.Context()).Return(false, nil).Once()
 	recorderMock := newMockEventRecorder(t)
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, ReasonWorkloadsReadinessTimedOut,
-		actionRecoverWorkloads, "%s", []any{"The workloads did not reach their target replica count and availability within 30m0s."}).Return().Once()
+		actionRecoverWorkloads, "%s", []any{"The workloads did not reach their target replica count and availability before the restore timeout of 30m0s expired."}).Return().Once()
 	writes := &clientWrites{}
 	testClient := newTestClientWithParent(t, writes.interceptor(), restore)
-	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testWorkloadReadinessTimeout)
+	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout)
 
 	updated, outcome := reconciler.ensureWorkloadsReady(t.Context(), restore)
 
@@ -66,14 +64,14 @@ func TestWorkloadsNotReadyAfterTheTimeoutPersistTheTimeoutAndRequeue(t *testing.
 }
 
 func TestWorkloadsNotReadyWithinTheTimeoutKeepWaiting(t *testing.T) {
-	restore := withProviderRestoreEndedAgo(
-		restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWaitingForWorkloads), testWorkloadReadinessTimeout-time.Minute)
+	restore := withRestoreStartedAgo(
+		restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWaitingForWorkloads), testRestoreTimeout-time.Minute)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().AreWorkloadsReady(t.Context()).Return(false, nil).Once()
 	writes := &clientWrites{}
 	reconciler := NewRestoreReconciler(
-		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testWorkloadReadinessTimeout,
+		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout,
 	)
 
 	updated, outcome := reconciler.ensureWorkloadsReady(t.Context(), restore)
@@ -84,13 +82,13 @@ func TestWorkloadsNotReadyWithinTheTimeoutKeepWaiting(t *testing.T) {
 }
 
 func TestWorkloadsReadyAfterTheTimeoutAreRecovered(t *testing.T) {
-	restore := withProviderRestoreEndedAgo(
-		restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWaitingForWorkloads), testWorkloadReadinessTimeout+time.Minute)
+	restore := withRestoreStartedAgo(
+		restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWaitingForWorkloads), testRestoreTimeout+time.Minute)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().AreWorkloadsReady(t.Context()).Return(true, nil).Once()
 	testClient := newTestClientWithParent(t, interceptor.Funcs{}, restore)
-	reconciler := NewRestoreReconciler(testClient, nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testWorkloadReadinessTimeout)
+	reconciler := NewRestoreReconciler(testClient, nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout)
 
 	_, outcome := reconciler.ensureWorkloadsReady(t.Context(), restore)
 
@@ -106,7 +104,7 @@ func TestTimedOutWorkloadsAreNotObservedAgain(t *testing.T) {
 	scaleMock := newMockScaleManager(t)
 	writes := &clientWrites{}
 	reconciler := NewRestoreReconciler(
-		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testWorkloadReadinessTimeout,
+		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout,
 	)
 
 	updated, outcome := reconciler.ensureWorkloadsReady(t.Context(), restore)
@@ -117,14 +115,14 @@ func TestTimedOutWorkloadsAreNotObservedAgain(t *testing.T) {
 }
 
 func TestUnpersistableWorkloadsReadinessTimeoutIsRetriedWithoutEvent(t *testing.T) {
-	restore := withProviderRestoreEndedAgo(
-		restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWaitingForWorkloads), testWorkloadReadinessTimeout+time.Minute)
+	restore := withRestoreStartedAgo(
+		restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWaitingForWorkloads), testRestoreTimeout+time.Minute)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().AreWorkloadsReady(t.Context()).Return(false, nil).Once()
 	reconciler := NewRestoreReconciler(
 		newTestClientWithParent(t, failingStatusUpdate(assert.AnError), restore),
-		nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testWorkloadReadinessTimeout,
+		nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout,
 	)
 
 	updated, outcome := reconciler.ensureWorkloadsReady(t.Context(), restore)
@@ -141,7 +139,7 @@ func TestScaleUpInitiationKeepsTheWorkloadsReadinessTimeout(t *testing.T) {
 	scaleMock.EXPECT().ScaleUp(t.Context()).Return(nil).Once()
 	writes := &clientWrites{}
 	reconciler := NewRestoreReconciler(
-		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testWorkloadReadinessTimeout,
+		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout,
 	)
 
 	updated, outcome := reconciler.ensureScaleUpInitiated(t.Context(), restore)
@@ -158,7 +156,7 @@ func TestScaleUpFinalizationRemovesTheLabelsButKeepsTheWorkloadsReadinessTimeout
 	scaleMock.EXPECT().FinalizeScaleUp(t.Context()).Return(nil).Once()
 	writes := &clientWrites{}
 	reconciler := NewRestoreReconciler(
-		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testWorkloadReadinessTimeout,
+		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout,
 	)
 
 	updated, outcome := reconciler.ensureScaleUpFinalized(t.Context(), restore)
@@ -175,7 +173,7 @@ func TestMaintenanceModeIsDeactivatedButTheWorkloadsReadinessTimeoutIsKept(t *te
 	maintenanceMock.EXPECT().Deactivate(t.Context(), false).Return(nil).Once()
 	writes := &clientWrites{}
 	reconciler := NewRestoreReconciler(
-		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testWorkloadReadinessTimeout,
+		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout,
 	)
 	reconciler.maintenanceModeSwitch = maintenanceMock
 
@@ -194,7 +192,7 @@ func TestRestoreCompletionFailsTheRestoreAfterAWorkloadsReadinessTimeout(t *test
 		actionCompleteRestore, "Restore failed; the workloads did not become ready in time").Return().Once()
 	writes := &clientWrites{}
 	testClient := newTestClientWithParent(t, writes.interceptor(), restore)
-	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testWorkloadReadinessTimeout)
+	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout)
 
 	updated, outcome := reconciler.ensureRestoreCompleted(t.Context(), restore)
 
@@ -213,7 +211,7 @@ func TestRestoreCompletionKeepsTheProviderFailureAsCauseOfAWorkloadsReadinessTim
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, ReasonProviderRestoreFailed,
 		actionCompleteRestore, "Restore failed; the workloads did not become ready in time").Return().Once()
 	testClient := newTestClientWithParent(t, interceptor.Funcs{}, restore)
-	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testWorkloadReadinessTimeout)
+	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout)
 
 	updated, outcome := reconciler.ensureRestoreCompleted(t.Context(), restore)
 
@@ -222,7 +220,7 @@ func TestRestoreCompletionKeepsTheProviderFailureAsCauseOfAWorkloadsReadinessTim
 	assertPersistedCondition(t, testClient, k8sv1.ConditionSucceeded, metav1.ConditionFalse, ReasonProviderRestoreFailed)
 	message := findSuccessfulCondition(updated).Message
 	assert.Contains(t, message, "The provider failed to restore the backup.")
-	assert.Contains(t, message, "did not become ready within 30m0s")
+	assert.Contains(t, message, "did not become ready before the restore timeout of 30m0s expired")
 }
 
 func TestUnreadyWorkloadsEndTheRestoreAsFailedWithTheMaintenanceModeSwitchedOff(t *testing.T) {
@@ -271,4 +269,24 @@ func TestUnreadyWorkloadsEndTheRestoreAsFailedWithTheMaintenanceModeSwitchedOff(
 	assertPersistedCondition(t, fixture.client, k8sv1.ConditionProviderSucceeded, metav1.ConditionTrue, ReasonProviderRestoreCompleted)
 	assertPersistedCondition(t, fixture.client, k8sv1.ConditionWorkloadsRecovered, metav1.ConditionFalse, ReasonWorkloadsReadinessTimedOut)
 	assertSuccessfulCondition(t, fixture.client, restore.Name, metav1.ConditionFalse, ReasonWorkloadsReadinessTimedOut)
+}
+
+func TestRestoreRunningFor(t *testing.T) {
+	now := time.Now()
+
+	t.Run("a restore without start timestamp has not started", func(t *testing.T) {
+		assert.Zero(t, restoreRunningFor(newParentRestore(), now))
+	})
+	t.Run("a restore runs since its start timestamp", func(t *testing.T) {
+		restore := newParentRestore()
+		restore.Status.StartTimestamp = metav1.NewTime(now.Add(-time.Hour))
+
+		assert.Equal(t, time.Hour, restoreRunningFor(restore, now))
+	})
+	t.Run("a start timestamp in the future counts as not started", func(t *testing.T) {
+		restore := newParentRestore()
+		restore.Status.StartTimestamp = metav1.NewTime(now.Add(time.Minute))
+
+		assert.Zero(t, restoreRunningFor(restore, now))
+	})
 }

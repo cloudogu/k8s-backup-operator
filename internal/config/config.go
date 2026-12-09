@@ -13,16 +13,16 @@ import (
 )
 
 const (
-	StageDevelopment                      = "development"
-	StageProduction                       = "production"
-	StageEnvVar                           = "STAGE"
-	namespaceEnvVar                       = "NAMESPACE"
-	logLevelEnvVar                        = "LOG_LEVEL"
-	imagePullSecretsEnvVar                = "IMAGE_PULL_SECRETS"
-	backupRequeueTimeEnvVar               = "BACKUP_REQUEUE_TIME"
-	backupStorageNameEnvVar               = "BACKUP_STORAGE_NAME"
-	providerDeploymentNameEnvVar          = "PROVIDER_DEPLOYMENT_NAME"
-	restoreWorkloadReadinessTimeoutEnvVar = "RESTORE_WORKLOAD_READINESS_TIMEOUT_MINUTES"
+	StageDevelopment             = "development"
+	StageProduction              = "production"
+	StageEnvVar                  = "STAGE"
+	namespaceEnvVar              = "NAMESPACE"
+	logLevelEnvVar               = "LOG_LEVEL"
+	imagePullSecretsEnvVar       = "IMAGE_PULL_SECRETS"
+	backupRequeueTimeEnvVar      = "BACKUP_REQUEUE_TIME"
+	backupStorageNameEnvVar      = "BACKUP_STORAGE_NAME"
+	providerDeploymentNameEnvVar = "PROVIDER_DEPLOYMENT_NAME"
+	restoreTimeoutEnvVar         = "RESTORE_TIMEOUT_MINUTES"
 )
 
 const (
@@ -34,10 +34,10 @@ const (
 )
 
 const (
-	defaultBackupRequeueTimeSeconds               = 5
-	defaultBackupStorageName                      = "default"
-	defaultProviderDeploymentName                 = "velero"
-	defaultRestoreWorkloadReadinessTimeoutMinutes = 30
+	defaultBackupRequeueTimeSeconds = 5
+	defaultBackupStorageName        = "default"
+	defaultProviderDeploymentName   = "velero"
+	defaultRestoreTimeoutMinutes    = 60
 )
 
 var log = ctrl.Log.WithName("config")
@@ -63,9 +63,9 @@ type OperatorConfig struct {
 	BackupStorageName string
 	// Name of the provider deployment in the operator's namespace (default: 'velero')
 	ProviderDeploymentName string
-	// RestoreWorkloadReadinessTimeoutMinutes limits how long a restore waits for its workloads to
-	// become ready after the provider restores ended (default: 30)
-	RestoreWorkloadReadinessTimeoutMinutes int
+	// RestoreTimeoutMinutes limits how long a restore may take from acquiring the backup/restore
+	// lease until it is finished (default: 60)
+	RestoreTimeoutMinutes int
 }
 
 var Stage = StageProduction
@@ -116,20 +116,20 @@ func NewOperatorConfig(version string) (*OperatorConfig, error) {
 	providerDeploymentName := getProviderDeploymentName()
 	log.Info(fmt.Sprintf("Using provider deployment name: %v", providerDeploymentName))
 
-	restoreWorkloadReadinessTimeout, err := getRestoreWorkloadReadinessTimeoutMinutes()
+	restoreTimeout, err := getRestoreTimeoutMinutes()
 	if err != nil {
-		return nil, fmt.Errorf("failed to read restore workload readiness timeout: %w", err)
+		return nil, fmt.Errorf("failed to read restore timeout: %w", err)
 	}
-	log.Info(fmt.Sprintf("Using restore workload readiness timeout in minutes: %v", restoreWorkloadReadinessTimeout))
+	log.Info(fmt.Sprintf("Using restore timeout in minutes: %v", restoreTimeout))
 
 	return &OperatorConfig{
-		Version:                                parsedVersion,
-		Namespace:                              namespace,
-		ImagePullSecrets:                       imagePullSecrets,
-		RequeueTimeSeconds:                     backupRequeueTime,
-		BackupStorageName:                      backupStorageName,
-		ProviderDeploymentName:                 providerDeploymentName,
-		RestoreWorkloadReadinessTimeoutMinutes: restoreWorkloadReadinessTimeout,
+		Version:                parsedVersion,
+		Namespace:              namespace,
+		ImagePullSecrets:       imagePullSecrets,
+		RequeueTimeSeconds:     backupRequeueTime,
+		BackupStorageName:      backupStorageName,
+		ProviderDeploymentName: providerDeploymentName,
+		RestoreTimeoutMinutes:  restoreTimeout,
 	}, nil
 }
 
@@ -191,8 +191,8 @@ func getBackupRequeueTimeSeconds() (int, error) {
 	return getPositiveIntEnvVar(backupRequeueTimeEnvVar, defaultBackupRequeueTimeSeconds)
 }
 
-func getRestoreWorkloadReadinessTimeoutMinutes() (int, error) {
-	return getPositiveIntEnvVar(restoreWorkloadReadinessTimeoutEnvVar, defaultRestoreWorkloadReadinessTimeoutMinutes)
+func getRestoreTimeoutMinutes() (int, error) {
+	return getPositiveIntEnvVar(restoreTimeoutEnvVar, defaultRestoreTimeoutMinutes)
 }
 
 func getPositiveIntEnvVar(name string, defaultValue int) (int, error) {

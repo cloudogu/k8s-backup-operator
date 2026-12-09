@@ -14,6 +14,10 @@ of the velero resources only needed as a safety net.
 
 ## Restore Workflow
 
+The whole restore is limited by `RESTORE_TIMEOUT_MINUTES` (default: 60 minutes). It is measured from
+`status.startTimestamp`, which the controller sets once the restore holds the lease. Waiting for another backup or
+restore therefore does not count.
+
 1. The controller initializes the conditions `Succeeded`, `Prepared`, `ProviderSucceeded` and `WorkloadsRecovered`
    as `Unknown`, adds its finalizer and labels, and acquires the [shared lease for backup and restore](parallel_access_en.md).
 2. Before anything destructive happens, it checks that Velero is ready and that the backup can be restored as requested.
@@ -25,8 +29,6 @@ of the velero resources only needed as a safety net.
 4. It creates the Velero restores of the units and waits for their results (`ProviderSucceeded`).
 5. It scales the workloads back up, waits until they are ready, removes the temporary replica labels and deactivates
    maintenance mode. Only then does it set `WorkloadsRecovered=True` and `Succeeded=True`, which releases the lease.
-   It waits for the workloads at most as long as `RESTORE_WORKLOAD_READINESS_TIMEOUT_MINUTES` specifies (default:
-   30 minutes), measured from the end of the Velero restores.
 
 Preparation runs only once: if `Prepared=True` is set or a Velero restore owned by this restore exists, the
 preparation steps and checks are skipped.
@@ -37,7 +39,7 @@ If Velero fails the restore of a unit, the controller sets `ProviderSucceeded=Fa
 nonetheless: it scales the workloads back up and deactivates maintenance mode, so that one can log in to the system and
 analyze the failure. Only then does it set `Succeeded=False`.
 
-If the workloads do not become ready within the timeout, the controller sets `WorkloadsRecovered=False` with the reason
+If the workloads are not ready when the timeout expires, the controller sets `WorkloadsRecovered=False` with the reason
 `WorkloadsReadinessTimedOut`. It still removes the temporary replica labels, deactivates maintenance mode and ends the
 restore with `Succeeded=False`. If a Velero restore failed as well, it stays the reason of `Succeeded`.
 

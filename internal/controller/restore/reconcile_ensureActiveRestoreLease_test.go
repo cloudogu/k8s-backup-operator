@@ -3,6 +3,7 @@ package restore
 import (
 	"context"
 	"testing"
+	"time"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
 	"github.com/stretchr/testify/assert"
@@ -98,6 +99,7 @@ func TestReconcileEnsureActiveRestoreLease(t *testing.T) {
 
 	t.Run("should continue when the restore already holds the lease", func(t *testing.T) {
 		restore := newParentRestore()
+		restore.Status.StartTimestamp = metav1.Now()
 		clientMock := newMockK8sClient(t)
 		expectLeaseRead(t, clientMock, newRestoreLease(restore))
 		sut := &restoreReconciler{k8sClient: clientMock, namespace: testNamespace}
@@ -108,8 +110,66 @@ func TestReconcileEnsureActiveRestoreLease(t *testing.T) {
 		assert.Equal(t, next(), actualOutcome)
 	})
 
+	t.Run("should persist the start timestamp once the restore holds the lease", func(t *testing.T) {
+		restore := newParentRestore()
+		clientMock := newMockK8sClient(t)
+		expectLeaseRead(t, clientMock, newRestoreLease(restore))
+		statusClient := newRestoreStatusClientWithoutStart(t, interceptor.Funcs{}, restore)
+		expectRestoreReadAndStatusWrite(t, clientMock, statusClient)
+		sut := &restoreReconciler{k8sClient: clientMock, namespace: testNamespace}
+		before := metav1.Now().Rfc3339Copy()
+
+		actualRestore, actualOutcome := sut.ensureActiveRestoreLease(t.Context(), restore)
+
+		assert.Equal(t, retryAfter(defaultRequeueDelay), actualOutcome)
+		persisted := &backupv1.Restore{}
+		require.NoError(t, statusClient.Get(t.Context(), client.ObjectKeyFromObject(restore), persisted))
+		assert.False(t, persisted.Status.StartTimestamp.IsZero())
+		assert.False(t, persisted.Status.StartTimestamp.Before(&before))
+		assert.Equal(t, persisted.Status.StartTimestamp.Unix(), actualRestore.Status.StartTimestamp.Unix())
+	})
+
+	t.Run("should keep a start timestamp that a concurrent writer persisted", func(t *testing.T) {
+		restore := newParentRestore()
+		clientMock := newMockK8sClient(t)
+		expectLeaseRead(t, clientMock, newRestoreLease(restore))
+		concurrentStart := metav1.NewTime(time.Now().Add(-time.Hour).Truncate(time.Second))
+		stored := restore.DeepCopy()
+		stored.Status.StartTimestamp = concurrentStart
+		writes := &clientWrites{}
+		statusClient := newTestClient(t, writes.interceptor(), stored)
+		clientMock.EXPECT().Get(t.Context(), client.ObjectKeyFromObject(restore), mock.Anything).
+			RunAndReturn(func(ctx context.Context, key client.ObjectKey, object client.Object, _ ...client.GetOption) error {
+				return statusClient.Get(ctx, key, object)
+			})
+		sut := &restoreReconciler{k8sClient: clientMock, namespace: testNamespace}
+
+		// The in-memory restore is stale: it does not know the start timestamp yet.
+		actualRestore, actualOutcome := sut.ensureActiveRestoreLease(t.Context(), restore)
+
+		assert.Equal(t, retryAfter(defaultRequeueDelay), actualOutcome)
+		assert.True(t, concurrentStart.Equal(&actualRestore.Status.StartTimestamp))
+		assert.Equal(t, 0, writes.total())
+	})
+
+	t.Run("should return an error when persisting the start timestamp fails", func(t *testing.T) {
+		restore := newParentRestore()
+		clientMock := newMockK8sClient(t)
+		expectLeaseRead(t, clientMock, newRestoreLease(restore))
+		statusClient := newRestoreStatusClientWithoutStart(t, failingStatusUpdate(assert.AnError), restore)
+		expectRestoreReadAndStatusWrite(t, clientMock, statusClient)
+		sut := &restoreReconciler{k8sClient: clientMock, namespace: testNamespace}
+
+		actualRestore, actualOutcome := sut.ensureActiveRestoreLease(t.Context(), restore)
+
+		assert.Same(t, restore, actualRestore)
+		require.ErrorIs(t, actualOutcome.err, assert.AnError)
+		assert.ErrorContains(t, actualOutcome.err, "failed to persist the start timestamp of restore test-restore")
+	})
+
 	t.Run("should report lease acquisition after waiting for another restore", func(t *testing.T) {
 		restore := newParentRestore()
+		restore.Status.StartTimestamp = metav1.Now()
 		applyConditions(restore, []metav1.Condition{{
 			Type: backupv1.ConditionSucceeded, Status: metav1.ConditionUnknown, Reason: ReasonWaitingForActiveRestore,
 		}})
@@ -133,6 +193,7 @@ func TestReconcileEnsureActiveRestoreLease(t *testing.T) {
 
 	t.Run("should return an error when reporting lease acquisition fails", func(t *testing.T) {
 		restore := newParentRestore()
+		restore.Status.StartTimestamp = metav1.Now()
 		applyConditions(restore, []metav1.Condition{{
 			Type: backupv1.ConditionSucceeded, Status: metav1.ConditionUnknown, Reason: ReasonWaitingForActiveRestore,
 		}})
@@ -154,6 +215,7 @@ func TestReconcileEnsureActiveRestoreLease(t *testing.T) {
 
 	t.Run("should clear an invalid lease condition after manual recovery", func(t *testing.T) {
 		restore := newParentRestore()
+		restore.Status.StartTimestamp = metav1.Now()
 		applyConditions(restore, []metav1.Condition{{
 			Type: backupv1.ConditionSucceeded, Status: metav1.ConditionUnknown, Reason: ReasonInvalidRestoreLease,
 		}})
@@ -400,4 +462,30 @@ func leaseResource() schema.GroupResource {
 
 func restoreResource() schema.GroupResource {
 	return schema.GroupResource{Group: backupv1.GroupVersion.Group, Resource: "restores"}
+}
+
+// newRestoreStatusClientWithoutStart stores a restore that holds the lease but has no start timestamp
+// yet. The test client would otherwise set one, because a restore holding the lease has started.
+func newRestoreStatusClientWithoutStart(t *testing.T, funcs interceptor.Funcs, restore *backupv1.Restore) client.WithWatch {
+	t.Helper()
+
+	stored := restore.DeepCopy()
+	statusClient := newTestClient(t, interceptor.Funcs{}, stored)
+	stored.Status.StartTimestamp = metav1.Time{}
+	require.NoError(t, statusClient.Status().Update(t.Context(), stored))
+	if funcs.SubResourceUpdate == nil {
+		return statusClient
+	}
+
+	return interceptor.NewClient(statusClient, funcs)
+}
+
+func expectRestoreReadAndStatusWrite(t *testing.T, clientMock *mockK8sClient, statusClient client.Client) {
+	t.Helper()
+
+	clientMock.EXPECT().Get(t.Context(), client.ObjectKey{Namespace: testNamespace, Name: testRestore}, mock.Anything).
+		RunAndReturn(func(ctx context.Context, key client.ObjectKey, object client.Object, _ ...client.GetOption) error {
+			return statusClient.Get(ctx, key, object)
+		})
+	clientMock.EXPECT().Status().Return(statusClient.Status())
 }
