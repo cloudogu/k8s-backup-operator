@@ -580,6 +580,7 @@ func (r *restoreReconciler) ensureProviderCompletion(ctx context.Context, restor
 	}
 
 	var completion velero.RestoreCompletion
+	var children []*velerov1.Restore
 	for _, unit := range restoreState.UnitsToRestore(restore.Spec) {
 		name := state.ProviderRestoreName(restore.Name, unit.UnitIdentifier)
 		child, err := velero.GetRestoreByName(ctx, r.k8sClient, restore.Namespace, name)
@@ -587,6 +588,9 @@ func (r *restoreReconciler) ensureProviderCompletion(ctx context.Context, restor
 			return restore, retryOnError(fmt.Errorf("failed to read the provider restore of restore %s: %w", restore.Name, err))
 		}
 		completion.Observe(name, child)
+		if child != nil {
+			children = append(children, child)
+		}
 	}
 
 	status, reason, message := observeProviderRestoreState(completion)
@@ -597,6 +601,11 @@ func (r *restoreReconciler) ensureProviderCompletion(ctx context.Context, restor
 	// Undecided provider restores are not awaited after the timeout, e.g. because the provider is
 	// gone. They count as failed, so that the workloads are recovered.
 	if _, timedOut := r.hasTimedOut(restore); timedOut && status == metav1.ConditionUnknown {
+		// The workloads are scaled up next. A provider restore that runs afterward, e.g. once the
+		// provider is back, would restore into the running ecosystem, so it is deleted first.
+		if err := r.deleteUndecidedProviderRestores(ctx, restore, children); err != nil {
+			return restore, retryOnError(err)
+		}
 		message = fmt.Sprintf("The provider restores did not complete before the restore timeout of %s expired. %s", r.restoreTimeout, message)
 		return r.reportFailedProviderRestore(ctx, restore, message, ReasonProviderRestoreTimedOut)
 	}
@@ -672,6 +681,32 @@ func restoreRunningFor(restore *k8sv1.Restore, now time.Time) time.Duration {
 	}
 
 	return now.Sub(start.Time)
+}
+
+// deleteUndecidedProviderRestores deletes the owned provider restores that did not finish yet. It
+// does not wait for their removal: a provider that is gone would never remove its finalizer.
+func (r *restoreReconciler) deleteUndecidedProviderRestores(ctx context.Context, restore *k8sv1.Restore, children []*velerov1.Restore) error {
+	var errs []error
+	for _, child := range children {
+		if !velero.IsOwnedRestore(restore, child) || isProviderRestoreFinished(child) ||
+			(child.DeletionTimestamp != nil && !child.DeletionTimestamp.IsZero()) {
+			continue
+		}
+
+		if err := velero.DeleteRestore(ctx, r.k8sClient, child); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		logging.Info(ctx, "deleted the undecided provider restore after the restore timeout", "providerRestore", child.Name, "phase", child.Status.Phase)
+		r.recorder.Eventf(restore, child, corev1.EventTypeWarning, ReasonProviderRestoreTimedOut, actionDeleteProviderRestore,
+			"Deleted the provider restore %s, because it did not complete before the restore timeout expired", child.Name)
+	}
+
+	if len(errs) > 0 {
+		return fmt.Errorf("failed to delete the undecided provider restores of restore %s: %w", restore.Name, errors.Join(errs...))
+	}
+
+	return nil
 }
 
 // hasTimedOut reports whether the restore timeout expired and how long the restore has been running.

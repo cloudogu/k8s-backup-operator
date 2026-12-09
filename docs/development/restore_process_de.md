@@ -44,9 +44,11 @@ am System anmelden und den Fehler analysieren kann. Erst danach setzt er `Succee
 
 Läuft der Timeout ab, während der Controller noch auf ein bereites Velero wartet, endet der Restore mit
 `Succeeded=False` und dem Grund `RestoreTimedOut`, ohne dass das System angefasst wurde. Sind die Velero-Restores beim
-Ablauf noch nicht entschieden, z. B. weil Velero nicht mehr läuft, startet er keine weiteren Units und setzt
-`ProviderSucceeded=False` mit dem Grund `ProviderRestoreTimedOut`. Danach folgt dieselbe Wiederherstellung der
-Workloads wie bei einem fehlgeschlagenen Velero-Restore.
+Ablauf noch nicht entschieden, z. B. weil Velero nicht mehr läuft, startet er keine weiteren Units, löscht die noch
+nicht beendeten Velero-Restores und setzt `ProviderSucceeded=False` mit dem Grund `ProviderRestoreTimedOut`. Das
+Löschen verhindert, dass Velero einen wartenden Restore später in das wieder laufende System einspielt. Auf das
+tatsächliche Verschwinden wartet er nicht, weil ein nicht laufendes Velero seinen Finalizer nie entfernen würde.
+Danach folgt dieselbe Wiederherstellung der Workloads wie bei einem fehlgeschlagenen Velero-Restore.
 
 Sind die Workloads beim Ablauf des Timeouts noch nicht bereit, setzt der Controller `WorkloadsRecovered=False` mit dem Grund
 `WorkloadsReadinessTimedOut`. Er entfernt die temporären Replica-Labels trotzdem, deaktiviert den Wartungsmodus und

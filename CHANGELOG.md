@@ -30,7 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     system is accessible for an analysis. The restore fails afterward.
   - [#221] Limit a restore to `RESTORE_TIMEOUT_MINUTES` (chart value `restore.timeoutMinutes`, default: 60), measured
     from the new `status.startTimestamp` that is set once the restore holds the lease. After it expired, neither an
-    unready Velero, undecided Velero restores nor unready workloads are awaited anymore. Once the ecosystem was
+    unready Velero, undecided Velero restores nor unready workloads are awaited anymore. Undecided Velero restores
+    are deleted, so that they cannot run later on. Once the ecosystem was
     touched, the workloads are recovered and the maintenance mode is deactivated before the restore fails.
 
 ## [v3.5.1] - 2026-09-22

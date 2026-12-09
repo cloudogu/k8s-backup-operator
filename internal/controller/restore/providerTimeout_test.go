@@ -1,9 +1,12 @@
 package restore
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	k8sv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
+	"github.com/cloudogu/k8s-backup-operator/internal/conditions"
 	"github.com/cloudogu/k8s-backup-operator/internal/provider/velero"
 	"github.com/cloudogu/k8s-registry-lib/repository"
 	"github.com/stretchr/testify/assert"
@@ -72,8 +75,64 @@ func TestAnUndecidedProviderRestoreAfterTheTimeoutCountsAsFailed(t *testing.T) {
 			stored := &k8sv1.Restore{}
 			require.NoError(t, fixture.client.Get(t.Context(), newRestoreRequest(testRestore).NamespacedName, stored))
 			assert.False(t, isTerminal(stored), "the restore is decided only after the workload recovery")
+			assertNoProviderRestoreLeft(t, fixture.client)
 		})
 	}
+}
+
+func TestAnUndecidedProviderRestoreThatCannotBeDeletedIsRetriedBeforeTheRecovery(t *testing.T) {
+	restore := withRestoreStartedAgo(startableRestore(), testRestoreTimeout)
+
+	recorderMock := newMockEventRecorder(t)
+	recorderMock.EXPECT().Eventf(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Maybe()
+
+	factory := func(fakeClient client.WithWatch) reconcileFunction {
+		return NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout).Reconcile
+	}
+	failingDelete := interceptor.Funcs{
+		Delete: func(ctx context.Context, wrapped client.WithWatch, object client.Object, opts ...client.DeleteOption) error {
+			if _, ok := object.(*velerov1.Restore); ok {
+				return assert.AnError
+			}
+			return wrapped.Delete(ctx, object, opts...)
+		},
+	}
+	fixture := newMultiReconcileFixture(t, failingDelete, factory, restore, usableSourceBackup(), ownedChildInPhase(restore, velerov1.RestorePhaseNew))
+
+	_, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
+
+	require.ErrorIs(t, errs[0], assert.AnError)
+	assert.ErrorContains(t, errs[0], "failed to delete the undecided provider restores of restore test-restore")
+	assertPersistedCondition(t, fixture.client, k8sv1.ConditionProviderSucceeded, metav1.ConditionUnknown, conditions.ReasonPending)
+}
+
+func TestAProviderRestoreThatIsAlreadyBeingDeletedDoesNotBlockTheTimeout(t *testing.T) {
+	restore := withRestoreStartedAgo(startableRestore(), testRestoreTimeout)
+	child := ownedChildInPhase(restore, velerov1.RestorePhaseInProgress)
+	// A provider that is gone never removes its finalizer.
+	child.Finalizers = []string{"restores.velero.io/external-resources-finalizer"}
+	child.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+
+	recorderMock := newMockEventRecorder(t)
+	recorderMock.EXPECT().Eventf(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Maybe()
+
+	factory := func(fakeClient client.WithWatch) reconcileFunction {
+		return NewRestoreReconciler(fakeClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout).Reconcile
+	}
+	fixture := newMultiReconcileFixture(t, interceptor.Funcs{}, factory, restore, usableSourceBackup(), child)
+
+	_, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
+
+	require.NoError(t, errs[0])
+	assertPersistedCondition(t, fixture.client, k8sv1.ConditionProviderSucceeded, metav1.ConditionFalse, ReasonProviderRestoreTimedOut)
+}
+
+func assertNoProviderRestoreLeft(t *testing.T, testClient client.Client) {
+	t.Helper()
+
+	children := &velerov1.RestoreList{}
+	require.NoError(t, testClient.List(t.Context(), children, client.InNamespace(testNamespace)))
+	assert.Empty(t, children.Items, "an undecided provider restore must not survive the timeout")
 }
 
 func TestADecidedProviderRestoreAfterTheTimeoutKeepsItsOutcome(t *testing.T) {
@@ -107,9 +166,7 @@ func TestNoFurtherProviderRestoreIsStartedAfterTheTimeout(t *testing.T) {
 	_, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
 
 	require.NoError(t, errs[0])
-	children := &velerov1.RestoreList{}
-	require.NoError(t, fixture.client.List(t.Context(), children, client.InNamespace(testNamespace)))
-	assert.Empty(t, children.Items, "no provider restore may be created after the timeout")
+	assertNoProviderRestoreLeft(t, fixture.client)
 	assertPersistedCondition(t, fixture.client, k8sv1.ConditionProviderSucceeded, metav1.ConditionFalse, ReasonProviderRestoreTimedOut)
 }
 
