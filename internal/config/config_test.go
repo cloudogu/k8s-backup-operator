@@ -77,6 +77,7 @@ func TestNewOperatorConfig(t *testing.T) {
 		logMock.EXPECT().Info(0, "Using backup requeue time: 5").Return()
 		logMock.EXPECT().Info(0, "Using backup storage name: default").Return()
 		logMock.EXPECT().Info(0, "Using provider deployment name: velero").Return()
+		logMock.EXPECT().Info(0, "Using restore workload readiness timeout in minutes: 30").Return()
 		log = logr.New(logMock)
 
 		// when
@@ -94,6 +95,8 @@ func TestNewOperatorConfig(t *testing.T) {
 			RequeueTimeSeconds:     5,
 			BackupStorageName:      "default",
 			ProviderDeploymentName: "velero",
+
+			RestoreWorkloadReadinessTimeoutMinutes: 30,
 		}
 		assert.Equal(t, expected, actual)
 	})
@@ -129,4 +132,37 @@ func TestGetLogLevel(t *testing.T) {
 			assert.Equalf(t, tt.want, got, "GetLogLevel()")
 		})
 	}
+}
+
+func TestGetRestoreWorkloadReadinessTimeoutMinutes(t *testing.T) {
+	t.Run("should use the default if the variable is not set", func(t *testing.T) {
+		actual, err := getRestoreWorkloadReadinessTimeoutMinutes()
+
+		require.NoError(t, err)
+		assert.Equal(t, 30, actual)
+	})
+	t.Run("should use the configured minutes", func(t *testing.T) {
+		t.Setenv(restoreWorkloadReadinessTimeoutEnvVar, "45")
+
+		actual, err := getRestoreWorkloadReadinessTimeoutMinutes()
+
+		require.NoError(t, err)
+		assert.Equal(t, 45, actual)
+	})
+	t.Run("should fail on a value that is not a number", func(t *testing.T) {
+		t.Setenv(restoreWorkloadReadinessTimeoutEnvVar, "30m")
+
+		_, err := getRestoreWorkloadReadinessTimeoutMinutes()
+
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "parse environment variable RESTORE_WORKLOAD_READINESS_TIMEOUT_MINUTES")
+	})
+	t.Run("should fail on a value that is not positive", func(t *testing.T) {
+		t.Setenv(restoreWorkloadReadinessTimeoutEnvVar, "0")
+
+		_, err := getRestoreWorkloadReadinessTimeoutMinutes()
+
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "RESTORE_WORKLOAD_READINESS_TIMEOUT_MINUTES must be greater than zero")
+	})
 }

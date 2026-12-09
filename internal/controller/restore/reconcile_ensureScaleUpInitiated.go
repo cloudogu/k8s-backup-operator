@@ -38,6 +38,11 @@ func (r *restoreReconciler) ensureScaleUpInitiated(
 		return updated, retryOnError(scaleUpErr)
 	}
 
+	// The workloads timed out after the scale-up was initiated, so it must not be reported again.
+	if hasWorkloadsReadinessTimedOut(restore) {
+		return restore, next()
+	}
+
 	condition := meta.FindStatusCondition(restore.Status.Conditions, k8sv1.ConditionWorkloadsRecovered)
 	if condition != nil &&
 		condition.Status == metav1.ConditionUnknown &&

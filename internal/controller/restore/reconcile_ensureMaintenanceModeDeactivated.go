@@ -27,6 +27,13 @@ func (r *restoreReconciler) ensureMaintenanceModeDeactivated(
 		))
 	}
 
+	// The maintenance mode is switched off even if the workloads timed out, so that the ecosystem is
+	// accessible again, but the timeout stays the recorded state of the recovery.
+	if hasWorkloadsReadinessTimedOut(restore) {
+		logging.Info(ctx, "deactivated maintenance mode although the workloads did not become ready in time")
+		return restore, next()
+	}
+
 	condition := meta.FindStatusCondition(restore.Status.Conditions, k8sv1.ConditionWorkloadsRecovered)
 	if condition != nil &&
 		condition.Status == metav1.ConditionUnknown &&

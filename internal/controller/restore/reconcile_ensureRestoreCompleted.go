@@ -13,15 +13,20 @@ import (
 
 // ensureRestoreCompleted decides the restore only after workload readiness, replica-label cleanup
 // and maintenance-mode deactivation were persisted, so that the ecosystem is usable again whatever
-// the outcome. A failed provider restore ends the restore as failed, otherwise it succeeded. This
-// terminal stage performs no external recovery action itself.
+// the outcome. A failed provider restore or workloads that did not become ready in time end the
+// restore as failed, otherwise it succeeded. This terminal stage performs no external recovery
+// action itself.
 func (r *restoreReconciler) ensureRestoreCompleted(
 	ctx context.Context,
 	restore *k8sv1.Restore,
 ) (*k8sv1.Restore, stageOutcome) {
-	// TODO Maybe we should accept unrecovered workloads?
-	if meta.IsStatusConditionTrue(restore.Status.Conditions, k8sv1.ConditionWorkloadsRecovered) && isTerminal(restore) {
+	if isTerminal(restore) {
 		return restore, abort()
+	}
+
+	provider := meta.FindStatusCondition(restore.Status.Conditions, k8sv1.ConditionProviderSucceeded)
+	if hasWorkloadsReadinessTimedOut(restore) {
+		return r.completeUnrecoveredRestore(ctx, restore, provider)
 	}
 
 	recovery := meta.FindStatusCondition(restore.Status.Conditions, k8sv1.ConditionWorkloadsRecovered)
@@ -35,7 +40,6 @@ func (r *restoreReconciler) ensureRestoreCompleted(
 	recovered := reachedMilestone(k8sv1.ConditionWorkloadsRecovered, ReasonWorkloadRecoveryCompleted,
 		"The workloads reached their target state, their recovery labels were removed and the maintenance mode was switched off.")
 
-	provider := meta.FindStatusCondition(restore.Status.Conditions, k8sv1.ConditionProviderSucceeded)
 	if provider != nil && provider.Status == metav1.ConditionFalse {
 		return r.completeFailedRestore(ctx, restore, recovered, provider)
 	}
@@ -79,6 +83,38 @@ func (r *restoreReconciler) completeFailedRestore(
 
 	r.recorder.Eventf(restore, nil, corev1.EventTypeWarning, provider.Reason, actionCompleteRestore, "Restore failed; the workloads were recovered")
 	logging.Info(ctx, "restore failed, the workloads were recovered", "message", provider.Message)
+
+	return updated, abort()
+}
+
+// completeUnrecoveredRestore ends a restore whose workloads did not become ready in time. The
+// WorkloadsRecovered condition keeps the timeout. The maintenance mode was switched off
+// nonetheless, so the ecosystem is accessible again for an analysis and another restore can be
+// started. A failed provider restore is the more likely cause, so it stays the reason of the failure.
+func (r *restoreReconciler) completeUnrecoveredRestore(
+	ctx context.Context,
+	restore *k8sv1.Restore,
+	provider *metav1.Condition,
+) (*k8sv1.Restore, stageOutcome) {
+	reason := ReasonWorkloadsReadinessTimedOut
+	message := fmt.Sprintf("The workloads did not become ready within %s. The maintenance mode was switched off.", r.workloadReadinessTimeout)
+	if provider != nil && provider.Status == metav1.ConditionFalse {
+		reason = provider.Reason
+		message = fmt.Sprintf("The provider restore failed: %s %s", provider.Message, message)
+	}
+
+	updated, err := newConditionUpdater(r.k8sClient).setConditions(ctx, restore, metav1.Condition{
+		Type:    k8sv1.ConditionSucceeded,
+		Status:  metav1.ConditionFalse,
+		Reason:  reason,
+		Message: message,
+	})
+	if err != nil {
+		return restore, retryOnError(fmt.Errorf("failed to persist the failed restore %s: %w", restore.Name, err))
+	}
+
+	r.recorder.Eventf(restore, nil, corev1.EventTypeWarning, reason, actionCompleteRestore, "Restore failed; the workloads did not become ready in time")
+	logging.Info(ctx, "restore failed, the workloads did not become ready in time", "message", message)
 
 	return updated, abort()
 }

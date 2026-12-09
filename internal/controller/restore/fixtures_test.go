@@ -21,10 +21,11 @@ import (
 )
 
 const (
-	testRestoreUID         = types.UID("11111111-1111-1111-1111-111111111111")
-	testBackup             = "test-backup"
-	testBackupStorage      = "test-backup-storage"
-	testProviderDeployment = "test-velero"
+	testRestoreUID               = types.UID("11111111-1111-1111-1111-111111111111")
+	testBackup                   = "test-backup"
+	testBackupStorage            = "test-backup-storage"
+	testProviderDeployment       = "test-velero"
+	testWorkloadReadinessTimeout = 30 * time.Minute
 )
 
 // recoverableRestore is a Restore whose provider restore succeeded, so workload recovery can start.

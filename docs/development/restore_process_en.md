@@ -25,16 +25,24 @@ of the velero resources only needed as a safety net.
 4. It creates the Velero restores of the units and waits for their results (`ProviderSucceeded`).
 5. It scales the workloads back up, waits until they are ready, removes the temporary replica labels and deactivates
    maintenance mode. Only then does it set `WorkloadsRecovered=True` and `Succeeded=True`, which releases the lease.
+   It waits for the workloads at most as long as `RESTORE_WORKLOAD_READINESS_TIMEOUT_MINUTES` specifies (default:
+   30 minutes), measured from the end of the Velero restores.
 
 Preparation runs only once: if `Prepared=True` is set or a Velero restore owned by this restore exists, the
 preparation steps and checks are skipped.
 
 ## Failure and Deletion
 
-If Velero fails the restore of a unit, the controller sets `Succeeded=False` and deactivates maintenance mode. It
-deliberately leaves the workloads scaled down, because the data they would start on is incomplete. Since
-`Succeeded=False` is terminal, the lease is released and another backup or restore can start. Errors in other steps
-are retried with backoff.
+If Velero fails the restore of a unit, the controller sets `ProviderSucceeded=False` and runs the workload recovery
+nonetheless: it scales the workloads back up and deactivates maintenance mode, so that one can log in to the system and
+analyze the failure. Only then does it set `Succeeded=False`.
+
+If the workloads do not become ready within the timeout, the controller sets `WorkloadsRecovered=False` with the reason
+`WorkloadsReadinessTimedOut`. It still removes the temporary replica labels, deactivates maintenance mode and ends the
+restore with `Succeeded=False`. If a Velero restore failed as well, it stays the reason of `Succeeded`.
+
+Since `Succeeded=False` is terminal, the lease is released and another backup or restore can start. Errors in other
+steps are retried with backoff.
 
 A deletion request takes precedence over the workflow. The controller deletes its own Velero restores and waits until
 they are actually gone, releases the lease and then removes its finalizer. Velero restores that belong to someone else

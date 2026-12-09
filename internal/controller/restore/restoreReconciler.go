@@ -62,37 +62,40 @@ func NewRestoreReconciler(
 	requeueDelay time.Duration,
 	backupStorageName string,
 	providerDeploymentName string,
+	workloadReadinessTimeout time.Duration,
 ) *restoreReconciler {
 	return &restoreReconciler{
-		k8sClient:              k8sClient,
-		recorder:               recorder,
-		namespace:              namespace,
-		cleanup:                cleanup,
-		scaleManager:           scaleManager,
-		sareProtector:          sareProtector,
-		maintenanceModeSwitch:  repository.NewMaintenanceModeAdapter("k8s-backup-operator", k8sClient, namespace),
-		stateCollector:         state.NewCollector(k8sClient),
-		requeueDelay:           requeueDelay,
-		backupStorageName:      backupStorageName,
-		providerDeploymentName: providerDeploymentName,
-		conditionUpdater:       newConditionUpdater(k8sClient),
+		k8sClient:                k8sClient,
+		recorder:                 recorder,
+		namespace:                namespace,
+		cleanup:                  cleanup,
+		scaleManager:             scaleManager,
+		sareProtector:            sareProtector,
+		maintenanceModeSwitch:    repository.NewMaintenanceModeAdapter("k8s-backup-operator", k8sClient, namespace),
+		stateCollector:           state.NewCollector(k8sClient),
+		requeueDelay:             requeueDelay,
+		backupStorageName:        backupStorageName,
+		providerDeploymentName:   providerDeploymentName,
+		workloadReadinessTimeout: workloadReadinessTimeout,
+		conditionUpdater:         newConditionUpdater(k8sClient),
 	}
 }
 
 // restoreReconciler reconciles a Restore object
 type restoreReconciler struct {
-	k8sClient              k8sClient
-	recorder               eventRecorder
-	namespace              string
-	cleanup                cleanupManager
-	scaleManager           scaleManager
-	sareProtector          sareProtector
-	maintenanceModeSwitch  maintenanceModeSwitch
-	requeueDelay           time.Duration
-	backupStorageName      string
-	providerDeploymentName string
-	conditionUpdater       *conditionUpdater
-	stateCollector         stateCollector
+	k8sClient                k8sClient
+	recorder                 eventRecorder
+	namespace                string
+	cleanup                  cleanupManager
+	scaleManager             scaleManager
+	sareProtector            sareProtector
+	maintenanceModeSwitch    maintenanceModeSwitch
+	requeueDelay             time.Duration
+	backupStorageName        string
+	providerDeploymentName   string
+	workloadReadinessTimeout time.Duration
+	conditionUpdater         *conditionUpdater
+	stateCollector           stateCollector
 }
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to

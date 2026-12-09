@@ -27,17 +27,25 @@ als Sicherheitsnetz.
 4. Er erstellt die Velero-Restores der Units und wartet auf ihre Ergebnisse (`ProviderSucceeded`).
 5. Er skaliert die Workloads wieder hoch, wartet bis sie bereit sind, entfernt die temporären Replica-Labels und
    deaktiviert den Wartungsmodus. Erst dann setzt er `WorkloadsRecovered=True` und `Succeeded=True`, womit das Lease
-   frei wird.
+   frei wird. Auf die Workloads wartet er höchstens so lange, wie `RESTORE_WORKLOAD_READINESS_TIMEOUT_MINUTES` angibt
+   (Standard: 30 Minuten), gemessen ab dem Ende der Velero-Restores.
 
 Die Vorbereitung läuft nur einmal: Ist `Prepared=True` gesetzt oder existiert ein Velero-Restore, mit diesem Restore
 als Owner, werden Vorbereitung und Prüfungen übersprungen.
 
 ## Fehler und Löschung
 
-Schlägt der Velero-Restore einer Unit fehl, setzt der Controller `Succeeded=False` und deaktiviert den Wartungsmodus.
-Die Workloads bleiben bewusst herunterskaliert, weil die Daten, mit denen sie starten würden, unvollständig sind. Da
-`Succeeded=False` terminal ist, wird das Lease frei und ein anderes Backup oder ein anderer Restore kann starten. Fehler
-in anderen Schritten werden mit Backoff wiederholt.
+Schlägt der Velero-Restore einer Unit fehl, setzt der Controller `ProviderSucceeded=False` und durchläuft die
+Wiederherstellung der Workloads trotzdem: Er skaliert sie wieder hoch und deaktiviert den Wartungsmodus, damit man sich
+am System anmelden und den Fehler analysieren kann. Erst danach setzt er `Succeeded=False`.
+
+Werden die Workloads nicht innerhalb des Timeouts bereit, setzt der Controller `WorkloadsRecovered=False` mit dem Grund
+`WorkloadsReadinessTimedOut`. Er entfernt die temporären Replica-Labels trotzdem, deaktiviert den Wartungsmodus und
+beendet den Restore mit `Succeeded=False`. Ist zusätzlich ein Velero-Restore fehlgeschlagen, bleibt dieser der Grund
+von `Succeeded`.
+
+Da `Succeeded=False` terminal ist, wird das Lease frei und ein anderes Backup oder ein anderer Restore kann starten.
+Fehler in anderen Schritten werden mit Backoff wiederholt.
 
 Eine Löschung hat vor dem normalen Ablauf Vorrang. Der Controller löscht seine eigenen Velero-Restores und
 wartet, bis sie tatsächlich entfernt sind, gibt das Lease frei und entfernt dann seinen Finalizer. Velero-Restores, die

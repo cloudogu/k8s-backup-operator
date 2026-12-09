@@ -13,7 +13,7 @@ import (
 )
 
 // ensureScaleUpFinalized removes the temporary replica labels after workload readiness was
-// observed.
+// observed or the workloads did not become ready in time.
 // FinalizeScaleUp runs before the condition check so retries finish removing
 // replica labels before the finalized state is persisted in the Restore status.
 func (r *restoreReconciler) ensureScaleUpFinalized(
@@ -36,6 +36,12 @@ func (r *restoreReconciler) ensureScaleUpFinalized(
 		}
 
 		return updated, retryOnError(finalizeErr)
+	}
+
+	// The recovery labels are removed even if the workloads timed out, but the timeout stays the
+	// recorded state of the recovery.
+	if hasWorkloadsReadinessTimedOut(restore) {
+		return restore, next()
 	}
 
 	condition := meta.FindStatusCondition(restore.Status.Conditions, k8sv1.ConditionWorkloadsRecovered)

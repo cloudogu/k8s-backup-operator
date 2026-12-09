@@ -73,6 +73,10 @@ const (
 	ReasonWaitingForWorkloads = "WaitingForWorkloads"
 	// ReasonWorkloadsReady marks workloads that reached their target replica count and availability.
 	ReasonWorkloadsReady = "WorkloadsReady"
+	// ReasonWorkloadsReadinessTimedOut marks workloads that did not reach their target state within the
+	// workload readiness timeout. The recovery continues nonetheless, so that the maintenance mode is
+	// switched off and the restore ends as failed instead of waiting forever.
+	ReasonWorkloadsReadinessTimedOut = "WorkloadsReadinessTimedOut"
 	// ReasonScaleUpFinalized marks the removal of the temporary replica recovery labels.
 	ReasonScaleUpFinalized = "ScaleUpFinalized"
 	// ReasonProviderReady marks a provider that became ready after it had kept the restore waiting.
@@ -180,6 +184,16 @@ func effectiveSuccessfulCondition(restore *k8sv1.Restore) *metav1.Condition {
 	}
 
 	return determineLegacySuccessfulCondition(restore)
+}
+
+// hasWorkloadsReadinessTimedOut reports whether the workloads did not become ready within the
+// workload readiness timeout. The decision is final: the recovery stages keep it instead of observing
+// the workloads again.
+func hasWorkloadsReadinessTimedOut(restore *k8sv1.Restore) bool {
+	condition := meta.FindStatusCondition(restore.Status.Conditions, k8sv1.ConditionWorkloadsRecovered)
+	return condition != nil &&
+		condition.Status == metav1.ConditionFalse &&
+		condition.Reason == ReasonWorkloadsReadinessTimedOut
 }
 
 // isTerminal reports whether the restore reached a terminal outcome and must not be worked on

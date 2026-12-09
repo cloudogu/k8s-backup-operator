@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [#193] Wait for unit backups to be completed and write status & conditions
   - [#206] Collect the restore state before the cleanup and only clean up the dogus and components that are restored.
   - [#215] Wait for restore completion with units.
+  - [#221] Scale the workloads up and deactivate the maintenance mode even if a provider restore failed, so that the
+    system is accessible for an analysis. The restore fails afterward.
+  - [#221] Stop waiting for the workloads of a restore after `RESTORE_WORKLOAD_READINESS_TIMEOUT_MINUTES` (chart value
+    `restore.workloadReadinessTimeoutMinutes`, default: 30). The maintenance mode is deactivated and the restore fails.
 
 ## [v3.5.1] - 2026-09-22
 ### Changed

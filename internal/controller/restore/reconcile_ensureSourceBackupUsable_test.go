@@ -27,7 +27,7 @@ func newSourceBackupGateFactory(t *testing.T, recorder eventRecorder) reconcileF
 
 	return func(fakeClient client.WithWatch) reconcileFunction {
 		reconciler := NewRestoreReconciler(fakeClient, recorder, testNamespace, newMockCleanupManager(t), newMockScaleManager(t),
-			newMockSareProtector(t), requeueAfterTest, testBackupStorage, testProviderDeployment)
+			newMockSareProtector(t), requeueAfterTest, testBackupStorage, testProviderDeployment, testWorkloadReadinessTimeout)
 		reconciler.maintenanceModeSwitch = newMockMaintenanceModeSwitch(t)
 
 		return reconciler.Reconcile
@@ -141,7 +141,7 @@ func TestARestorableSourceBackupLetsThePreparationRun(t *testing.T) {
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
 		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, cleanupMock, scaleMock,
-			sareProtectorMock, requeueAfterTest, testBackupStorage, testProviderDeployment)
+			sareProtectorMock, requeueAfterTest, testBackupStorage, testProviderDeployment, testWorkloadReadinessTimeout)
 		reconciler.maintenanceModeSwitch = maintenanceMock
 
 		return reconciler.Reconcile
@@ -166,7 +166,7 @@ func TestAnAlreadyPreparedRestoreIsNotFailedByAMissingSourceBackup(t *testing.T)
 
 	factory := func(fakeClient client.WithWatch) reconcileFunction {
 		reconciler := NewRestoreReconciler(fakeClient, recorderMock, testNamespace, newMockCleanupManager(t), newMockScaleManager(t),
-			newMockSareProtector(t), requeueAfterTest, testBackupStorage, testProviderDeployment)
+			newMockSareProtector(t), requeueAfterTest, testBackupStorage, testProviderDeployment, testWorkloadReadinessTimeout)
 		reconciler.maintenanceModeSwitch = maintenanceMock
 
 		return reconciler.Reconcile

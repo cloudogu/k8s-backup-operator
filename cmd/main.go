@@ -331,6 +331,7 @@ func configureRestoreReconciler(k8sManager controllerManager, k8sClient client.W
 		requeueAfter,
 		operatorConfig.BackupStorageName,
 		operatorConfig.ProviderDeploymentName,
+		time.Duration(operatorConfig.RestoreWorkloadReadinessTimeoutMinutes)*time.Minute,
 	)
 	if err := restoreReconciler.SetupWithManager(k8sManager); err != nil {
 		return fmt.Errorf("unable to create restore controller: %w", err)
