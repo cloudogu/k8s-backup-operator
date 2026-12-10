@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/Masterminds/semver/v3 v3.5.0
-	github.com/cloudogu/k8s-backup-lib v1.12.0
+	github.com/cloudogu/k8s-backup-lib v1.13.0
 	github.com/cloudogu/k8s-blueprint-lib/v3 v3.2.0
 	github.com/cloudogu/k8s-component-lib v1.15.0
 	github.com/cloudogu/k8s-dogu-lib/v3 v3.4.0

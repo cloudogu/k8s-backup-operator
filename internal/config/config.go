@@ -22,6 +22,7 @@ const (
 	backupRequeueTimeEnvVar      = "BACKUP_REQUEUE_TIME"
 	backupStorageNameEnvVar      = "BACKUP_STORAGE_NAME"
 	providerDeploymentNameEnvVar = "PROVIDER_DEPLOYMENT_NAME"
+	restoreTimeoutEnvVar         = "RESTORE_TIMEOUT_MINUTES"
 )
 
 const (
@@ -36,6 +37,7 @@ const (
 	defaultBackupRequeueTimeSeconds = 5
 	defaultBackupStorageName        = "default"
 	defaultProviderDeploymentName   = "velero"
+	defaultRestoreTimeoutMinutes    = 60
 )
 
 var log = ctrl.Log.WithName("config")
@@ -61,6 +63,9 @@ type OperatorConfig struct {
 	BackupStorageName string
 	// Name of the provider deployment in the operator's namespace (default: 'velero')
 	ProviderDeploymentName string
+	// RestoreTimeoutMinutes limits how long a restore may take from acquiring the backup/restore
+	// lease until it is finished (default: 60)
+	RestoreTimeoutMinutes int
 }
 
 var Stage = StageProduction
@@ -111,6 +116,12 @@ func NewOperatorConfig(version string) (*OperatorConfig, error) {
 	providerDeploymentName := getProviderDeploymentName()
 	log.Info(fmt.Sprintf("Using provider deployment name: %v", providerDeploymentName))
 
+	restoreTimeout, err := getRestoreTimeoutMinutes()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read restore timeout: %w", err)
+	}
+	log.Info(fmt.Sprintf("Using restore timeout in minutes: %v", restoreTimeout))
+
 	return &OperatorConfig{
 		Version:                parsedVersion,
 		Namespace:              namespace,
@@ -118,6 +129,7 @@ func NewOperatorConfig(version string) (*OperatorConfig, error) {
 		RequeueTimeSeconds:     backupRequeueTime,
 		BackupStorageName:      backupStorageName,
 		ProviderDeploymentName: providerDeploymentName,
+		RestoreTimeoutMinutes:  restoreTimeout,
 	}, nil
 }
 
@@ -176,28 +188,36 @@ func getEnvVar(name string) (string, error) {
 }
 
 func getBackupRequeueTimeSeconds() (int, error) {
-	value, found := os.LookupEnv(backupRequeueTimeEnvVar)
+	return getPositiveIntEnvVar(backupRequeueTimeEnvVar, defaultBackupRequeueTimeSeconds)
+}
+
+func getRestoreTimeoutMinutes() (int, error) {
+	return getPositiveIntEnvVar(restoreTimeoutEnvVar, defaultRestoreTimeoutMinutes)
+}
+
+func getPositiveIntEnvVar(name string, defaultValue int) (int, error) {
+	value, found := os.LookupEnv(name)
 	if !found || value == "" {
-		return defaultBackupRequeueTimeSeconds, nil
+		return defaultValue, nil
 	}
 
-	seconds, err := strconv.Atoi(value)
+	number, err := strconv.Atoi(value)
 	if err != nil {
 		return 0, fmt.Errorf(
 			"parse environment variable %s: %w",
-			backupRequeueTimeEnvVar,
+			name,
 			err,
 		)
 	}
 
-	if seconds <= 0 {
+	if number <= 0 {
 		return 0, fmt.Errorf(
 			"environment variable %s must be greater than zero",
-			backupRequeueTimeEnvVar,
+			name,
 		)
 	}
 
-	return seconds, nil
+	return number, nil
 }
 
 func getProviderDeploymentName() string {

@@ -14,13 +14,13 @@ import (
 )
 
 func TestScaleUpFinalizationPersistsItsProgressAndRequeues(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonWorkloadsReady)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWorkloadsReady)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().FinalizeScaleUp(t.Context()).Return(nil).Once()
 	writes := &clientWrites{}
 	testClient := newTestClientWithParent(t, writes.interceptor(), restore)
-	reconciler := NewRestoreReconciler(testClient, nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
+	reconciler := NewRestoreReconciler(testClient, nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout)
 
 	updated, outcome := reconciler.ensureScaleUpFinalized(t.Context(), restore)
 
@@ -33,13 +33,13 @@ func TestScaleUpFinalizationPersistsItsProgressAndRequeues(t *testing.T) {
 }
 
 func TestScaleUpFinalizationIsEnsuredAgainBeforeProceeding(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonScaleUpFinalized)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonScaleUpFinalized)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().FinalizeScaleUp(t.Context()).Return(nil).Once()
 	writes := &clientWrites{}
 	reconciler := NewRestoreReconciler(
-		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
+		newTestClientWithParent(t, writes.interceptor(), restore), nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout,
 	)
 
 	updated, outcome := reconciler.ensureScaleUpFinalized(t.Context(), restore)
@@ -50,7 +50,7 @@ func TestScaleUpFinalizationIsEnsuredAgainBeforeProceeding(t *testing.T) {
 }
 
 func TestFailedScaleUpFinalizationReportsRecoveryFalseAndRetries(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonWorkloadsReady)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWorkloadsReady)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().FinalizeScaleUp(t.Context()).Return(assert.AnError).Once()
@@ -72,7 +72,7 @@ func TestFailedScaleUpFinalizationReportsRecoveryFalseAndRetries(t *testing.T) {
 		"failed to finalize workload scale-up after restore: assert.AnError general error for testing",
 	).Return()
 	testClient := newTestClientWithParent(t, interceptor.Funcs{}, restore)
-	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
+	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout)
 
 	_, outcome := reconciler.ensureScaleUpFinalized(t.Context(), restore)
 
@@ -83,13 +83,13 @@ func TestFailedScaleUpFinalizationReportsRecoveryFalseAndRetries(t *testing.T) {
 }
 
 func TestUnpersistableScaleUpFinalizationIsRetried(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonWorkloadsReady)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonWorkloadsReady)
 
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().FinalizeScaleUp(t.Context()).Return(nil).Once()
 	reconciler := NewRestoreReconciler(
 		newTestClientWithParent(t, failingStatusUpdate(assert.AnError), restore),
-		nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
+		nil, testNamespace, nil, scaleMock, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout,
 	)
 
 	_, outcome := reconciler.ensureScaleUpFinalized(t.Context(), restore)

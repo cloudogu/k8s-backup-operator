@@ -25,6 +25,7 @@ const (
 	testBackup             = "test-backup"
 	testBackupStorage      = "test-backup-storage"
 	testProviderDeployment = "test-velero"
+	testRestoreTimeout     = 30 * time.Minute
 )
 
 // recoverableRestore is a Restore whose provider restore succeeded, so workload recovery can start.
@@ -78,6 +79,17 @@ func withPreparation(restore *k8sv1.Restore) *k8sv1.Restore {
 
 // withProviderRestoreSuccess adds the ProviderRestoreSuccessful milestone the completion stage
 // writes, so that a test starting behind that stage does not have to run a provider restore first.
+func withProviderRestoreFailure(restore *k8sv1.Restore) *k8sv1.Restore {
+	applyConditions(restore, []metav1.Condition{{
+		Type:    k8sv1.ConditionProviderSucceeded,
+		Status:  metav1.ConditionFalse,
+		Reason:  ReasonProviderRestoreFailed,
+		Message: "The provider failed to restore the backup.",
+	}})
+
+	return restore
+}
+
 func withProviderRestoreSuccess(restore *k8sv1.Restore) *k8sv1.Restore {
 	applyConditions(restore, []metav1.Condition{{
 		Type:    k8sv1.ConditionProviderSucceeded,

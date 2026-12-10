@@ -47,6 +47,12 @@ const (
 	// ReasonProviderRestoreStateUnknown marks an owned provider restore whose state this operator
 	// does not know, for example after a provider upgrade added one. Such a state is never success.
 	ReasonProviderRestoreStateUnknown = "ProviderRestoreStateUnknown"
+	// ReasonProviderRestoreTimedOut marks provider restores that were not decided when the restore
+	// timeout expired.
+	ReasonProviderRestoreTimedOut = "ProviderRestoreTimedOut"
+	// ReasonRestoreTimedOut marks a restore whose timeout expired before the ecosystem was touched,
+	// e.g. because the provider never became ready.
+	ReasonRestoreTimedOut = "RestoreTimedOut"
 	// ReasonProviderRestoreConflict marks an existing provider restore of the expected name that
 	// this operator may not adopt because its identity metadata does not prove our ownership.
 	ReasonProviderRestoreConflict = "ProviderRestoreConflict"
@@ -56,11 +62,8 @@ const (
 	// ReasonWorkloadRecoveryCompleted marks a finished workload recovery: the workloads are scaled up
 	// again and the maintenance mode is switched off.
 	ReasonWorkloadRecoveryCompleted = "WorkloadRecoveryCompleted"
-	// ReasonWorkloadRecoveryFailed marks a failed workload recovery after provider success.
+	// ReasonWorkloadRecoveryFailed marks a failed workload recovery.
 	ReasonWorkloadRecoveryFailed = "WorkloadRecoveryFailed"
-	// ReasonRecoveryNotAttemptedAfterProviderFailure marks workloads that were deliberately not
-	// scaled up because the provider restore failed terminally.
-	ReasonRecoveryNotAttemptedAfterProviderFailure = "RecoveryNotAttemptedAfterProviderFailure"
 	// ReasonRestoreCompleted marks the successfully finished restore workflow.
 	ReasonRestoreCompleted = "RestoreCompleted"
 	// ReasonRestoreStarted marks a started restore workflow.
@@ -76,6 +79,10 @@ const (
 	ReasonWaitingForWorkloads = "WaitingForWorkloads"
 	// ReasonWorkloadsReady marks workloads that reached their target replica count and availability.
 	ReasonWorkloadsReady = "WorkloadsReady"
+	// ReasonWorkloadsReadinessTimedOut marks workloads that did not reach their target state within the
+	// workload readiness timeout. The recovery continues nonetheless, so that the maintenance mode is
+	// switched off and the restore ends as failed instead of waiting forever.
+	ReasonWorkloadsReadinessTimedOut = "WorkloadsReadinessTimedOut"
 	// ReasonScaleUpFinalized marks the removal of the temporary replica recovery labels.
 	ReasonScaleUpFinalized = "ScaleUpFinalized"
 	// ReasonProviderReady marks a provider that became ready after it had kept the restore waiting.
@@ -183,6 +190,16 @@ func effectiveSuccessfulCondition(restore *k8sv1.Restore) *metav1.Condition {
 	}
 
 	return determineLegacySuccessfulCondition(restore)
+}
+
+// hasWorkloadsReadinessTimedOut reports whether the workloads did not become ready within the
+// workload readiness timeout. The decision is final: the recovery stages keep it instead of observing
+// the workloads again.
+func hasWorkloadsReadinessTimedOut(restore *k8sv1.Restore) bool {
+	condition := meta.FindStatusCondition(restore.Status.Conditions, k8sv1.ConditionWorkloadsRecovered)
+	return condition != nil &&
+		condition.Status == metav1.ConditionFalse &&
+		condition.Reason == ReasonWorkloadsReadinessTimedOut
 }
 
 // isTerminal reports whether the restore reached a terminal outcome and must not be worked on

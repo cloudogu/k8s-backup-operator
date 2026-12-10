@@ -131,7 +131,8 @@ func newTestClient(t *testing.T, funcs interceptor.Funcs, objects ...client.Obje
 }
 
 // withActiveRestoreLease preserves the setup expected by tests that exercise workflow stages after
-// lease acquisition. An explicitly supplied Lease always wins.
+// lease acquisition. An explicitly supplied Lease always wins. A restore that holds the lease has
+// started, so it gets the start timestamp the lease stage writes.
 func withActiveRestoreLease(objects []client.Object) []client.Object {
 	for _, object := range objects {
 		if lease, ok := object.(*coordinationv1.Lease); ok && lease.Name == restoreLeaseName {
@@ -141,6 +142,9 @@ func withActiveRestoreLease(objects []client.Object) []client.Object {
 
 	for _, object := range objects {
 		if restore, ok := object.(*k8sv1.Restore); ok && !isTerminal(restore) {
+			if restore.Status.StartTimestamp.IsZero() {
+				restore.Status.StartTimestamp = metav1.Now()
+			}
 			withLease := append([]client.Object(nil), objects...)
 
 			return append(withLease, newRestoreLease(restore))

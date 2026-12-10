@@ -16,6 +16,16 @@ werden Ressourcen in diesem Namensraum, die für den Sicherungsprozess irrelevan
 Dies ist besonders notwendig
 da installierte Dogus, die nicht in der Sicherung enthalten sind, nicht mehr funktionieren würden, weil die Sicherung ihre Datenbank nicht enthält.
 
+## Timeout eines Restores
+
+Ein Restore darf höchstens `restore.timeoutMinutes` (Helm-Value, Umgebungsvariable `RESTORE_TIMEOUT_MINUTES`,
+Standard: 60 Minuten) dauern. Gemessen wird ab dem Start des Restores (`status.startTimestamp`); das Warten auf ein
+laufendes Backup oder einen anderen Restore zählt nicht mit. Ist Velero bis dahin nicht bereit, schlägt der Restore fehl,
+ohne das System anzufassen. Laufen die Velero-Restores oder das Hochfahren der Workloads beim Ablauf noch, skaliert der
+Operator die Workloads trotzdem wieder hoch, schaltet den Wartungsmodus aus und der Restore schlägt fehl. So bleibt das System erreichbar und der Fehler
+kann analysiert werden. Dauern Restores regulär länger, z. B. wegen großer Volumes oder Datenbank-Migrationen beim
+Start der Dogus, sollte der Wert erhöht werden.
+
 ## Backup nach einem Restore starten
 
 Ein während dieses Restores erstelltes Backup wartet und startet erst, nachdem der Restore-Vorgang abgeschlossen ist.

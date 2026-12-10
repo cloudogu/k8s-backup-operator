@@ -13,13 +13,13 @@ import (
 )
 
 func TestMaintenanceModeDeactivationPersistsItsProgressAndRequeues(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonScaleUpFinalized)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonScaleUpFinalized)
 
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
 	maintenanceMock.EXPECT().Deactivate(t.Context(), false).Return(nil).Once()
 	writes := &clientWrites{}
 	testClient := newTestClientWithParent(t, writes.interceptor(), restore)
-	reconciler := NewRestoreReconciler(testClient, nil, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
+	reconciler := NewRestoreReconciler(testClient, nil, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout)
 	reconciler.maintenanceModeSwitch = maintenanceMock
 
 	updated, outcome := reconciler.ensureMaintenanceModeDeactivated(t.Context(), restore)
@@ -34,7 +34,7 @@ func TestMaintenanceModeDeactivationPersistsItsProgressAndRequeues(t *testing.T)
 }
 
 func TestMaintenanceModeDeactivationIsEnsuredAgainBeforeProceeding(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonMaintenanceModeDeactivated)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonMaintenanceModeDeactivated)
 	recorderMock := newMockEventRecorder(t)
 	recorderMock.EXPECT().Eventf(restore, nil, corev1.EventTypeNormal, ReasonMaintenanceModeDeactivated, actionDeactivateMaintenanceMode, "Maintenance mode deactivated").Once()
 
@@ -42,7 +42,7 @@ func TestMaintenanceModeDeactivationIsEnsuredAgainBeforeProceeding(t *testing.T)
 	maintenanceMock.EXPECT().Deactivate(t.Context(), false).Return(nil).Once()
 	writes := &clientWrites{}
 	reconciler := NewRestoreReconciler(
-		newTestClientWithParent(t, writes.interceptor(), restore), recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
+		newTestClientWithParent(t, writes.interceptor(), restore), recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout,
 	)
 	reconciler.maintenanceModeSwitch = maintenanceMock
 
@@ -54,7 +54,7 @@ func TestMaintenanceModeDeactivationIsEnsuredAgainBeforeProceeding(t *testing.T)
 }
 
 func TestFailedMaintenanceModeDeactivationUsesBackoffWithoutChangingProgress(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonScaleUpFinalized)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonScaleUpFinalized)
 	recorderMock := newMockEventRecorder(t)
 	recorderMock.EXPECT().Eventf(restore, nil, corev1.EventTypeWarning, ReasonMaintenanceModeDeactivated, actionDeactivateMaintenanceMode, "Failed to deactivate maintenance mode after restore").Once()
 
@@ -62,7 +62,7 @@ func TestFailedMaintenanceModeDeactivationUsesBackoffWithoutChangingProgress(t *
 	maintenanceMock.EXPECT().Deactivate(t.Context(), false).Return(assert.AnError).Once()
 	writes := &clientWrites{}
 	testClient := newTestClientWithParent(t, writes.interceptor(), restore)
-	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment)
+	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout)
 	reconciler.maintenanceModeSwitch = maintenanceMock
 
 	updated, outcome := reconciler.ensureMaintenanceModeDeactivated(t.Context(), restore)
@@ -76,7 +76,7 @@ func TestFailedMaintenanceModeDeactivationUsesBackoffWithoutChangingProgress(t *
 }
 
 func TestUnpersistableMaintenanceModeDeactivationIsRetried(t *testing.T) {
-	restore := restoreWithWorkloadRecoveryReason(ReasonScaleUpFinalized)
+	restore := restoreWithWorkloadRecoveryStatusUnknownAndReason(ReasonScaleUpFinalized)
 	recorderMock := newMockEventRecorder(t)
 	recorderMock.EXPECT().Eventf(restore, nil, corev1.EventTypeWarning, ReasonMaintenanceModeDeactivated, actionDeactivateMaintenanceMode, "Failed to persist maintenance mode deactivation for restore").Once()
 
@@ -84,7 +84,7 @@ func TestUnpersistableMaintenanceModeDeactivationIsRetried(t *testing.T) {
 	maintenanceMock.EXPECT().Deactivate(t.Context(), false).Return(nil).Once()
 	reconciler := NewRestoreReconciler(
 		newTestClientWithParent(t, failingStatusUpdate(assert.AnError), restore),
-		recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment,
+		recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout,
 	)
 	reconciler.maintenanceModeSwitch = maintenanceMock
 

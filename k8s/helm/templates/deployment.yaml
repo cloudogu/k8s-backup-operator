@@ -75,6 +75,8 @@ spec:
           value: {{ (.Values.backup).backupStorageName | default "default" | quote }}
         - name: PROVIDER_DEPLOYMENT_NAME
           value: {{ (.Values.provider).deploymentName | default "velero" | quote }}
+        - name: RESTORE_TIMEOUT_MINUTES
+          value: {{ (.Values.restore).timeoutMinutes | default 60 | quote }}
         image: "{{ .Values.manager.image.registry }}/{{ .Values.manager.image.repository }}:{{ .Values.manager.image.tag }}"
         imagePullPolicy: {{ .Values.manager.imagePullPolicy | default "IfNotPresent" }}
         livenessProbe:

@@ -62,6 +62,7 @@ func NewRestoreReconciler(
 	requeueDelay time.Duration,
 	backupStorageName string,
 	providerDeploymentName string,
+	restoreTimeout time.Duration,
 ) *restoreReconciler {
 	return &restoreReconciler{
 		k8sClient:              k8sClient,
@@ -75,6 +76,7 @@ func NewRestoreReconciler(
 		requeueDelay:           requeueDelay,
 		backupStorageName:      backupStorageName,
 		providerDeploymentName: providerDeploymentName,
+		restoreTimeout:         restoreTimeout,
 		conditionUpdater:       newConditionUpdater(k8sClient),
 	}
 }
@@ -91,6 +93,7 @@ type restoreReconciler struct {
 	requeueDelay           time.Duration
 	backupStorageName      string
 	providerDeploymentName string
+	restoreTimeout         time.Duration
 	conditionUpdater       *conditionUpdater
 	stateCollector         stateCollector
 }
@@ -315,6 +318,9 @@ func (r *restoreReconciler) ensureProviderReady(ctx context.Context, restore *k8
 	}
 
 	if !readiness.Ready {
+		if _, timedOut := r.hasTimedOut(restore); timedOut {
+			return r.failOnUnreadyProviderTimeout(ctx, restore, readiness)
+		}
 		return r.reportUnreadyProvider(ctx, restore, readiness)
 	}
 
@@ -354,6 +360,36 @@ func (r *restoreReconciler) reportUnreadyProvider(ctx context.Context, restore *
 	logging.Debug(ctx, "Retrying restore reconciliation", "reason", "the provider is not ready")
 
 	return updated, retryAfter(r.requeueDelay)
+}
+
+// failOnUnreadyProviderTimeout ends a restore whose provider did not become ready before the restore
+// timeout expired. Nothing was touched yet, so the restore fails without a recovery.
+func (r *restoreReconciler) failOnUnreadyProviderTimeout(ctx context.Context, restore *k8sv1.Restore, readiness velero.Readiness) (*k8sv1.Restore, stageOutcome) {
+	message := fmt.Sprintf("The restore was not started: the provider did not become ready before the restore timeout of %s expired: %s",
+		r.restoreTimeout, readiness.Message)
+
+	updated, err := newConditionUpdater(r.k8sClient).setConditions(ctx, restore,
+		metav1.Condition{
+			Type:    k8sv1.ConditionPrepared,
+			Status:  metav1.ConditionFalse,
+			Reason:  readiness.Reason,
+			Message: readiness.Message,
+		},
+		metav1.Condition{
+			Type:    k8sv1.ConditionSucceeded,
+			Status:  metav1.ConditionFalse,
+			Reason:  ReasonRestoreTimedOut,
+			Message: message,
+		},
+	)
+	if err != nil {
+		return restore, retryOnError(fmt.Errorf("failed to report the timeout of restore %s: %w", restore.Name, err))
+	}
+
+	r.recorder.Eventf(restore, nil, corev1.EventTypeWarning, ReasonRestoreTimedOut, actionCheckProviderReadiness, "%s", message)
+	logging.Info(ctx, "restore failed, the provider did not become ready in time", "timeout", r.restoreTimeout, "reason", readiness.Reason)
+
+	return updated, abort()
 }
 
 // wasWaitingForProvider reports whether a previous pass stopped this restore at the provider gate.
@@ -467,8 +503,8 @@ func (r *restoreReconciler) reportFailedPreparation(ctx context.Context, restore
 // waiting for them, so no worker is occupied while the provider runs. The next unit starts once the
 // previous one finished, successfully or not; a missing child is created again.
 func (r *restoreReconciler) ensureProviderRestore(ctx context.Context, restore *k8sv1.Restore) (*k8sv1.Restore, stageOutcome) {
-	// A provider restore already succeeded -> skip
-	if meta.IsStatusConditionTrue(restore.Status.Conditions, k8sv1.ConditionProviderSucceeded) {
+	// The provider restores already succeeded or failed -> skip
+	if hasProviderRestoreOutcome(restore) {
 		return restore, next()
 	}
 
@@ -484,6 +520,10 @@ func (r *restoreReconciler) ensureProviderRestore(ctx context.Context, restore *
 			return restore, retryOnError(fmt.Errorf("failed to read the provider restore of restore %s: %w", restore.Name, err))
 		}
 		if child == nil {
+			// After the timeout no further unit is started. The completion stage reports the timeout.
+			if _, timedOut := r.hasTimedOut(restore); timedOut {
+				return restore, next()
+			}
 			return r.startProviderRestore(ctx, restore, request)
 		}
 		// Do not create more restores, if there is still one in progress
@@ -526,10 +566,11 @@ func (r *restoreReconciler) startProviderRestore(ctx context.Context, restore *k
 // ensureProviderCompletion observes the provider restores of all units without blocking. The units are
 // restored one after another, so a provider restore that does not exist yet has not been started and
 // counts as pending. As long as the restores are not terminated, stop reconciliation and wait for the
-// next change on a child resource. Only the success of all provider restores continues the workflow; a
-// failure of any of them is terminal once all of them terminated.
+// next change on a child resource. Once all of them terminated, the outcome is persisted and the
+// workflow continues with the workload recovery, whether the provider restores succeeded or not: a
+// failed restore must not leave the ecosystem scaled down and in maintenance mode.
 func (r *restoreReconciler) ensureProviderCompletion(ctx context.Context, restore *k8sv1.Restore) (*k8sv1.Restore, stageOutcome) {
-	if meta.IsStatusConditionTrue(restore.Status.Conditions, k8sv1.ConditionProviderSucceeded) {
+	if hasProviderRestoreOutcome(restore) {
 		return restore, next()
 	}
 
@@ -539,6 +580,7 @@ func (r *restoreReconciler) ensureProviderCompletion(ctx context.Context, restor
 	}
 
 	var completion velero.RestoreCompletion
+	var children []*velerov1.Restore
 	for _, unit := range restoreState.UnitsToRestore(restore.Spec) {
 		name := state.ProviderRestoreName(restore.Name, unit.UnitIdentifier)
 		child, err := velero.GetRestoreByName(ctx, r.k8sClient, restore.Namespace, name)
@@ -546,11 +588,26 @@ func (r *restoreReconciler) ensureProviderCompletion(ctx context.Context, restor
 			return restore, retryOnError(fmt.Errorf("failed to read the provider restore of restore %s: %w", restore.Name, err))
 		}
 		completion.Observe(name, child)
+		if child != nil {
+			children = append(children, child)
+		}
 	}
 
 	status, reason, message := observeProviderRestoreState(completion)
 	if status == metav1.ConditionFalse {
-		return r.failOnProviderRestore(ctx, restore, message, reason)
+		return r.reportFailedProviderRestore(ctx, restore, message, reason)
+	}
+
+	// Undecided provider restores are not awaited after the timeout, e.g. because the provider is
+	// gone. They count as failed, so that the workloads are recovered.
+	if _, timedOut := r.hasTimedOut(restore); timedOut && status == metav1.ConditionUnknown {
+		// The workloads are scaled up next. A provider restore that runs afterward, e.g. once the
+		// provider is back, would restore into the running ecosystem, so it is deleted first.
+		if err := r.deleteUndecidedProviderRestores(ctx, restore, children); err != nil {
+			return restore, retryOnError(err)
+		}
+		message = fmt.Sprintf("The provider restores did not complete before the restore timeout of %s expired. %s", r.restoreTimeout, message)
+		return r.reportFailedProviderRestore(ctx, restore, message, ReasonProviderRestoreTimedOut)
 	}
 
 	if status == metav1.ConditionTrue {
@@ -594,41 +651,80 @@ func (r *restoreReconciler) ensureProviderCompletion(ctx context.Context, restor
 	return updated, retryAfter(providerObservationRecoveryDelay)
 }
 
-// failOnProviderRestore reports a terminally failed provider restore.
-func (r *restoreReconciler) failOnProviderRestore(ctx context.Context, restore *k8sv1.Restore, message, reason string) (*k8sv1.Restore, stageOutcome) {
+// reportFailedProviderRestore persists the failure of the provider restores. The failure is not
+// terminal yet: the restore stays undecided so that the following stages scale the workloads up
+// again and switch the maintenance mode off. The terminal outcome is written once the recovery
+// completed.
+func (r *restoreReconciler) reportFailedProviderRestore(ctx context.Context, restore *k8sv1.Restore, message, reason string) (*k8sv1.Restore, stageOutcome) {
 	r.recorder.Eventf(restore, nil, corev1.EventTypeWarning, k8sv1.ErrorOnCreateEventReason, actionCompleteProviderRestore, "%s", message)
-	// Velero failing the restore is an outcome of this stage rather than an operator error.
-	logging.Info(ctx, "the velero restores failed", "message", message)
-
-	if err := r.maintenanceModeSwitch.Deactivate(ctx, false); err != nil {
-		logging.Error(ctx, err, "The maintenance mode could not be deactivated after a failed provider restore. Continuing anyways...")
-	}
-
-	updated, err := newConditionUpdater(r.k8sClient).setConditions(ctx, restore,
-		metav1.Condition{
-			Type:    k8sv1.ConditionProviderSucceeded,
-			Status:  metav1.ConditionFalse,
-			Reason:  reason,
-			Message: message,
-		},
-		metav1.Condition{
-			Type:    k8sv1.ConditionWorkloadsRecovered,
-			Status:  metav1.ConditionFalse,
-			Reason:  ReasonRecoveryNotAttemptedAfterProviderFailure,
-			Message: "The workloads were deliberately left scaled down because the provider restore failed.",
-		},
-		metav1.Condition{
-			Type:    k8sv1.ConditionSucceeded,
-			Status:  metav1.ConditionFalse,
-			Reason:  reason,
-			Message: message,
-		},
-	)
+	updated, err := newConditionUpdater(r.k8sClient).setConditions(ctx, restore, metav1.Condition{
+		Type:    k8sv1.ConditionProviderSucceeded,
+		Status:  metav1.ConditionFalse,
+		Reason:  reason,
+		Message: message,
+	})
 	if err != nil {
 		return restore, retryOnError(fmt.Errorf("failed to report the failed provider restore of restore %s: %w", restore.Name, err))
 	}
 
-	return updated, abort()
+	logging.Info(ctx, "the velero restores failed, recovering the workloads", "message", message)
+	logging.Debug(ctx, "Retrying restore reconciliation", "reason", "the failed provider restore state was persisted")
+	return updated, retryAfter(r.requeueDelay)
+}
+
+// restoreRunningFor measures the restore from its start timestamp, which is set once the restore
+// acquired the backup/restore lease. A restore without one has not started yet and reports zero.
+func restoreRunningFor(restore *k8sv1.Restore, now time.Time) time.Duration {
+	start := restore.Status.StartTimestamp
+	if start.IsZero() || now.Before(start.Time) {
+		return 0
+	}
+
+	return now.Sub(start.Time)
+}
+
+// deleteUndecidedProviderRestores deletes the owned provider restores that did not finish yet. It
+// does not wait for their removal: a provider that is gone would never remove its finalizer.
+func (r *restoreReconciler) deleteUndecidedProviderRestores(ctx context.Context, restore *k8sv1.Restore, children []*velerov1.Restore) error {
+	var errs []error
+	for _, child := range children {
+		if !velero.IsOwnedRestore(restore, child) || isProviderRestoreFinished(child) ||
+			(child.DeletionTimestamp != nil && !child.DeletionTimestamp.IsZero()) {
+			continue
+		}
+
+		if err := velero.DeleteRestore(ctx, r.k8sClient, child); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		logging.Info(ctx, "deleted the undecided provider restore after the restore timeout", "providerRestore", child.Name, "phase", child.Status.Phase)
+		r.recorder.Eventf(restore, child, corev1.EventTypeWarning, ReasonProviderRestoreTimedOut, actionDeleteProviderRestore,
+			"Deleted the provider restore %s, because it did not complete before the restore timeout expired", child.Name)
+	}
+
+	if len(errs) > 0 {
+		return fmt.Errorf("failed to delete the undecided provider restores of restore %s: %w", restore.Name, errors.Join(errs...))
+	}
+
+	return nil
+}
+
+// hasTimedOut reports whether the restore timeout expired and how long the restore has been running.
+// A restore without start timestamp has not started and cannot time out.
+func (r *restoreReconciler) hasTimedOut(restore *k8sv1.Restore) (time.Duration, bool) {
+	if restore.Status.StartTimestamp.IsZero() || r.restoreTimeout <= 0 {
+		return 0, false
+	}
+
+	running := restoreRunningFor(restore, time.Now())
+	return running, running >= r.restoreTimeout
+}
+
+// hasProviderRestoreOutcome reports whether the provider restores already succeeded or failed, so
+// they are neither started nor observed again.
+func hasProviderRestoreOutcome(restore *k8sv1.Restore) bool {
+	condition := meta.FindStatusCondition(restore.Status.Conditions, k8sv1.ConditionProviderSucceeded)
+	return condition != nil && condition.Status != metav1.ConditionUnknown
 }
 
 // ensureDeletingStatus persists the deprecated scalar deleting status for consumers that have not

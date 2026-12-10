@@ -14,6 +14,10 @@ of the velero resources only needed as a safety net.
 
 ## Restore Workflow
 
+The whole restore is limited by `RESTORE_TIMEOUT_MINUTES` (default: 60 minutes). It is measured from
+`status.startTimestamp`, which the controller sets once the restore holds the lease. Waiting for another backup or
+restore therefore does not count.
+
 1. The controller initializes the conditions `Succeeded`, `Prepared`, `ProviderSucceeded` and `WorkloadsRecovered`
    as `Unknown`, adds its finalizer and labels, and acquires the [shared lease for backup and restore](parallel_access_en.md).
 2. Before anything destructive happens, it checks that Velero is ready and that the backup can be restored as requested.
@@ -31,10 +35,24 @@ preparation steps and checks are skipped.
 
 ## Failure and Deletion
 
-If Velero fails the restore of a unit, the controller sets `Succeeded=False` and deactivates maintenance mode. It
-deliberately leaves the workloads scaled down, because the data they would start on is incomplete. Since
-`Succeeded=False` is terminal, the lease is released and another backup or restore can start. Errors in other steps
-are retried with backoff.
+If Velero fails the restore of a unit, the controller sets `ProviderSucceeded=False` and runs the workload recovery
+nonetheless: it scales the workloads back up and deactivates maintenance mode, so that one can log in to the system and
+analyze the failure. Only then does it set `Succeeded=False`.
+
+If the timeout expires while the controller still waits for Velero to become ready, the restore ends with
+`Succeeded=False` and the reason `RestoreTimedOut` without touching the system. If the Velero restores are not decided
+when it expires, e.g. because Velero is no longer running, the controller starts no further units, deletes the
+unfinished Velero restores and sets `ProviderSucceeded=False` with the reason `ProviderRestoreTimedOut`. The deletion
+prevents Velero from restoring a waiting restore into the running system later on. The controller does not wait until
+they are actually gone, because a Velero that is not running would never remove its finalizer.
+The same workload recovery as for a failed Velero restore follows.
+
+If the workloads are not ready when the timeout expires, the controller sets `WorkloadsRecovered=False` with the reason
+`WorkloadsReadinessTimedOut`. It still removes the temporary replica labels, deactivates maintenance mode and ends the
+restore with `Succeeded=False`. If a Velero restore failed as well, it stays the reason of `Succeeded`.
+
+Since `Succeeded=False` is terminal, the lease is released and another backup or restore can start. Errors in other
+steps are retried with backoff.
 
 A deletion request takes precedence over the workflow. The controller deletes its own Velero restores and waits until
 they are actually gone, releases the lease and then removes its finalizer. Velero restores that belong to someone else

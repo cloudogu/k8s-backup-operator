@@ -26,6 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [#193] Wait for unit backups to be completed and write status & conditions
   - [#206] Collect the restore state before the cleanup and only clean up the dogus and components that are restored.
   - [#215] Wait for restore completion with units.
+  - [#221] Scale the workloads up and deactivate the maintenance mode even if a provider restore failed, so that the
+    system is accessible for an analysis. The restore fails afterward.
+  - [#221] Limit a restore to `RESTORE_TIMEOUT_MINUTES` (chart value `restore.timeoutMinutes`, default: 60), measured
+    from the new `status.startTimestamp` that is set once the restore holds the lease. After it expired, neither an
+    unready Velero, undecided Velero restores nor unready workloads are awaited anymore. Undecided Velero restores
+    are deleted, so that they cannot run later on. Once the ecosystem was
+    touched, the workloads are recovered and the maintenance mode is deactivated before the restore fails.
 
 ## [v3.5.1] - 2026-09-22
 ### Changed
