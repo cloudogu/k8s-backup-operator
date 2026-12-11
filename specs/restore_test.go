@@ -45,6 +45,11 @@ const (
 	leaseName                     = "k8s-backup-operator-lease"
 	leaseHolderNameAnnotation     = "k8s.cloudogu.com/backup-operator-lease-holder-name"
 	reasonWaitingForActiveRestore = "WaitingForActiveRestore"
+	// reasonProviderRestoreTimedOut mirrors the reason of a restore whose provider restores did not
+	// complete before the restore timeout expired.
+	reasonProviderRestoreTimedOut = "ProviderRestoreTimedOut"
+	// providerDeploymentName is the default name of the provider deployment the operator checks.
+	providerDeploymentName = "velero"
 
 	restoreTestNamespace       = "ecosystem"
 	throwawayReplicas    int32 = 2
@@ -353,6 +358,158 @@ var _ = Describe("Restore", Serial, Ordered, Label("restore"), func() {
 		})
 	})
 
+	// A timed out restore leaves the restored dogus and components incomplete, so these specs must run
+	// before a complete restore, which repairs the ecosystem again (here: the lease specs).
+	Describe("Timing out a Restore", Ordered, func() {
+		timeoutKey := client.ObjectKey{Namespace: restoreTestNamespace, Name: fmt.Sprintf("restore-timeout-%s", suffix)}
+		providerKey := client.ObjectKey{Namespace: restoreTestNamespace, Name: providerDeploymentName}
+		var undecidedKeys []client.ObjectKey
+		var finishedKeys []client.ObjectKey
+
+		BeforeAll(func(ctx SpecContext) {
+			expectNoLeftoverScaledownLabels(ctx)
+
+			DeferCleanup(func(ctx SpecContext) {
+				for _, childKey := range undecidedKeys {
+					removeObjectFinalizerAndIgnoreNotFound(ctx, childKey, &velerov1.Restore{}, acceptanceProviderHoldFinalizer)
+				}
+				scaleDeploymentAndWait(ctx, providerKey, 1)
+			})
+		})
+
+		It("when a restore is created and the provider is stopped after the first unit was started", func(ctx SpecContext) {
+			Expect(k8sClient.Create(ctx, newRestoreWithObjectKey(timeoutKey, backupKey.Name))).Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				g.Expect(providerRestoresOf(ctx, g, timeoutKey)).ShouldNot(BeEmpty())
+			}).
+				WithTimeout(10 * time.Minute).
+				WithPolling(time.Second).
+				Should(Succeed())
+
+			// This could be flaky if all restore units are completed before velero is scaled down.
+			// But with lop-idp installed (as condition for the whole acceptance test), the component unit should
+			// not finish before the scale down.
+			scaleDeploymentAndWait(ctx, providerKey, 0)
+		})
+
+		It("a unit stays unfinished while the provider is stopped", func(ctx SpecContext) {
+			// The first unit may have finished before the provider was stopped. The operator then starts
+			// the next unit, which stays unfinished without a provider. Once an unfinished unit exists,
+			// the operator starts no further one, so the set of children is stable.
+			Eventually(func(g Gomega) {
+				children := providerRestoresOf(ctx, g, timeoutKey)
+
+				var undecided, finished []client.ObjectKey
+				for _, child := range children {
+					if isFailedProviderRestorePhase(child.Status.Phase) {
+						StopTrying(fmt.Sprintf("provider restore %s failed with phase %s before the timeout, "+
+							"the restore would fail with a provider failure instead of a timeout", child.Name, child.Status.Phase)).Now()
+					}
+					if child.Status.Phase == velerov1.RestorePhaseCompleted {
+						finished = append(finished, client.ObjectKeyFromObject(&child))
+					} else {
+						undecided = append(undecided, client.ObjectKeyFromObject(&child))
+					}
+				}
+
+				if len(undecided) == 0 && len(finished) == len(unitBackupNames) {
+					StopTrying("every unit finished before the provider was stopped, so no unit is left to time out; " +
+						"the backup needs more or larger units").Now()
+				}
+				g.Expect(undecided).ShouldNot(BeEmpty(), "waiting for the operator to start the next unit")
+
+				undecidedKeys, finishedKeys = undecided, finished
+			}).
+				WithTimeout(5 * time.Minute).
+				WithPolling(2 * time.Second).
+				Should(Succeed())
+
+			// Wait and be sure no more units will be created.
+			Consistently(func(g Gomega) {
+				g.Expect(providerRestoresOf(ctx, g, timeoutKey)).Should(HaveLen(len(undecidedKeys) + len(finishedKeys)))
+			}).
+				WithTimeout(15 * time.Second).
+				WithPolling(3 * time.Second).
+				Should(Succeed())
+
+			By("holding the unfinished provider restores so that their deletion remains observable")
+			for _, childKey := range undecidedKeys {
+				ensureObjectFinalizer(ctx, childKey, &velerov1.Restore{}, acceptanceProviderHoldFinalizer)
+			}
+		})
+
+		It("when the restore timeout expires", func(ctx SpecContext) {
+			restore := &backupv1.Restore{}
+			Expect(k8sClient.Get(ctx, timeoutKey, restore)).Should(Succeed())
+			Expect(restore.Status.StartTimestamp.IsZero()).Should(BeFalse(),
+				"a restore that started its units must have a start timestamp")
+
+			// A merge patch without resource version wins against the operator, which retries its own
+			// status writes on conflict and never moves an existing start timestamp.
+			patch := client.MergeFrom(restore.DeepCopy())
+			restore.Status.StartTimestamp = metav1.NewTime(time.Now().Add(-30 * 24 * time.Hour))
+			Expect(k8sClient.Status().Patch(ctx, restore, patch)).Should(Succeed())
+		})
+
+		It("the unfinished provider restores are deleted and the finished ones are kept", func(ctx SpecContext) {
+			Eventually(func(g Gomega) {
+				for _, childKey := range undecidedKeys {
+					child := &velerov1.Restore{}
+					g.Expect(k8sClient.Get(ctx, childKey, child)).Should(Succeed())
+					g.Expect(child.DeletionTimestamp).ShouldNot(BeNil(),
+						"the unfinished provider restore %s must be deleted after the timeout", childKey.Name)
+				}
+			}).
+				WithTimeout(5 * time.Minute).
+				WithPolling(2 * time.Second).
+				Should(Succeed())
+
+			for _, childKey := range finishedKeys {
+				child := &velerov1.Restore{}
+				Expect(k8sClient.Get(ctx, childKey, child)).Should(Succeed())
+				Expect(child.DeletionTimestamp).Should(BeNil(),
+					"the finished provider restore %s must be kept after the timeout", childKey.Name)
+			}
+		})
+
+		It("the restore fails with the provider timeout", func(ctx SpecContext) {
+			Eventually(func(g Gomega) {
+				restore := &backupv1.Restore{}
+				g.Expect(k8sClient.Get(ctx, timeoutKey, restore)).Should(Succeed())
+
+				provider := meta.FindStatusCondition(restore.Status.Conditions, backupv1.ConditionProviderSucceeded)
+				g.Expect(provider).ShouldNot(BeNil())
+				g.Expect(provider.Status).Should(Equal(metav1.ConditionFalse))
+				g.Expect(provider.Reason).Should(Equal(reasonProviderRestoreTimedOut))
+
+				succeeded := meta.FindStatusCondition(restore.Status.Conditions, backupv1.ConditionSucceeded)
+				g.Expect(succeeded).ShouldNot(BeNil())
+				g.Expect(succeeded.Status).Should(Equal(metav1.ConditionFalse))
+				g.Expect(succeeded.Reason).Should(Equal(reasonProviderRestoreTimedOut),
+					"the provider timeout must stay the reason, even if the workloads did not become ready in time")
+			}).
+				WithTimeout(10 * time.Minute).
+				WithPolling(2 * time.Second).
+				Should(Succeed())
+		})
+
+		It("the maintenance mode is disabled and the workload is scaled up after the timeout", func(ctx SpecContext) {
+			expectMaintenanceMode(ctx, false)
+
+			Eventually(func(g Gomega) {
+				deployment := &appsv1.Deployment{}
+				g.Expect(k8sClient.Get(ctx, deploymentKey, deployment)).Should(Succeed())
+				g.Expect(deployment.Spec.Replicas).ShouldNot(BeNil())
+				g.Expect(*deployment.Spec.Replicas).Should(Equal(throwawayReplicas))
+				g.Expect(deployment.Labels).ShouldNot(HaveKey(scaledownReplicasLabel))
+			}).
+				WithTimeout(5 * time.Minute).
+				WithPolling(2 * time.Second).
+				Should(Succeed())
+		})
+	})
+
 	Describe("Serializing concurrent Restores with a Lease", Ordered, func() {
 		firstKey := client.ObjectKey{Namespace: restoreTestNamespace, Name: fmt.Sprintf("restore-lease-first-%s", suffix)}
 		secondKey := client.ObjectKey{Namespace: restoreTestNamespace, Name: fmt.Sprintf("restore-lease-second-%s", suffix)}
@@ -630,6 +787,63 @@ func removeObjectFinalizerAndIgnoreNotFound(ctx SpecContext, key client.ObjectKe
 		WithTimeout(2 * time.Minute).
 		WithPolling(time.Second).
 		Should(Succeed())
+}
+
+// expectMaintenanceMode waits until the maintenance mode has the given state.
+func expectMaintenanceMode(ctx SpecContext, active bool) {
+	maintenanceMode := repository.NewMaintenanceModeAdapter("k8s-backup-operator", k8sClient, restoreTestNamespace)
+	Eventually(func(g Gomega) {
+		_, isActive, err := maintenanceMode.GetStatus(ctx)
+		g.Expect(err).ShouldNot(HaveOccurred())
+		g.Expect(isActive).Should(Equal(active), "maintenance mode active")
+	}).
+		WithTimeout(5 * time.Minute).
+		WithPolling(2 * time.Second).
+		Should(Succeed())
+}
+
+// scaleDeploymentAndWait scales the deployment and waits until it reached the replica count. When
+// scaled to zero, it also waits until every pod is gone, because a terminating pod may still work.
+func scaleDeploymentAndWait(ctx SpecContext, key client.ObjectKey, replicas int32) {
+	Eventually(func(g Gomega) {
+		deployment := &appsv1.Deployment{}
+		g.Expect(k8sClient.Get(ctx, key, deployment)).Should(Succeed())
+		patch := client.MergeFrom(deployment.DeepCopy())
+		deployment.Spec.Replicas = &replicas
+		g.Expect(k8sClient.Patch(ctx, deployment, patch)).Should(Succeed())
+	}).
+		WithTimeout(time.Minute).
+		WithPolling(time.Second).
+		Should(Succeed())
+
+	Eventually(func(g Gomega) {
+		deployment := &appsv1.Deployment{}
+		g.Expect(k8sClient.Get(ctx, key, deployment)).Should(Succeed())
+		g.Expect(deployment.Status.ObservedGeneration).Should(BeNumerically(">=", deployment.Generation))
+
+		if replicas > 0 {
+			g.Expect(deployment.Status.ReadyReplicas).Should(Equal(replicas))
+			return
+		}
+
+		g.Expect(deployment.Status.Replicas).Should(BeZero())
+		selector, err := metav1.LabelSelectorAsSelector(deployment.Spec.Selector)
+		g.Expect(err).ShouldNot(HaveOccurred())
+		pods := &corev1.PodList{}
+		g.Expect(k8sClient.List(ctx, pods, client.InNamespace(key.Namespace),
+			client.MatchingLabelsSelector{Selector: selector})).Should(Succeed())
+		g.Expect(pods.Items).Should(BeEmpty(), "the pods of deployment %s are still terminating", key.Name)
+	}).
+		WithTimeout(5 * time.Minute).
+		WithPolling(2 * time.Second).
+		Should(Succeed())
+}
+
+// isFailedProviderRestorePhase reports whether the provider restore finished unsuccessfully.
+func isFailedProviderRestorePhase(phase velerov1.RestorePhase) bool {
+	return phase == velerov1.RestorePhaseFailed ||
+		phase == velerov1.RestorePhasePartiallyFailed ||
+		phase == velerov1.RestorePhaseFailedValidation
 }
 
 func newRestoreWithObjectKey(objectKey client.ObjectKey, backupName string) *backupv1.Restore {
