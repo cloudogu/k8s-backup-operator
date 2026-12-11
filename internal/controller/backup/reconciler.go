@@ -182,70 +182,29 @@ func (c *defaultReconciler) ensureProviderBackupDeleted(ctx context.Context, bac
 	return Next, nil
 }
 
-// deletionScope tells the provider backup deletion whether the backup goes away with its provider
-type deletionScope int
-
-const (
-	scopeBackupAndProviderBackup deletionScope = iota
-	scopeProviderBackupOnly
-)
-
-// getDeletingCondition We have now two ways of deleting, provider and our backup or only provider.
-// Only the former one is a deletion in the sense of the condition.
-func (s deletionScope) getDeletingCondition(reason string, message string) metav1.Condition {
-	status := metav1.ConditionTrue
-	if s == scopeProviderBackupOnly {
-		status = metav1.ConditionFalse
-	}
-
-	return metav1.Condition{
-		Type:    backupv1.ConditionDeleting,
-		Status:  status,
-		Reason:  reason,
-		Message: message,
-	}
-}
-
-// getWaitAnchor names the relevant condition for determining the waiting time.
-func (s deletionScope) getWaitAnchor() string {
-	if s == scopeProviderBackupOnly {
-		return backupv1.ConditionCanceled
-	}
-	return backupv1.ConditionDeleting
-}
-
-// getDeletionSubject names what is going away, so one message serves both scopes.
-func (s deletionScope) getDeletionSubject() string {
-	if s == scopeProviderBackupOnly {
-		return "Provider backup of canceled backup is deleting"
-	}
-	return "Backup is deleting"
-}
-
 func (c *defaultReconciler) ensureDeletingProviderBackup(ctx context.Context, backup *backupv1.Backup) (action, error) {
-	veleroBackup, err := veleroprovider.GetBackup(ctx, c.client, backup.Namespace, backup.Name)
-	if err != nil {
-		c.recorder.Eventf(backup, nil, corev1.EventTypeWarning, reasonProviderBackupDeletionFailed, actionDeleteBackup, "Failed to get provider backup")
-		return Abort, fmt.Errorf("get the velero backup resource to check if it exists: %w", err)
+	providerBackupList := &velerov1.BackupList{}
+	if err := c.client.List(ctx, providerBackupList, client.InNamespace(backup.Namespace), client.MatchingLabels{backupv1.BackupLabelKey: backup.GetTruncatedName()}); err != nil {
+		c.recorder.Eventf(backup, nil, corev1.EventTypeWarning, reasonProviderBackupDeletionFailed, actionDeleteBackup, "Failed to list provider unit backups")
+		return Abort, fmt.Errorf("list velero unit backups for deletion of %s: %w", backup.Name, err)
 	}
-	if veleroBackup == nil {
+
+	legacyProviderBackup, err := veleroprovider.GetBackup(ctx, c.client, backup.Namespace, backup.Name)
+	if err != nil {
+		c.recorder.Eventf(backup, nil, corev1.EventTypeWarning, reasonProviderBackupDeletionFailed, actionDeleteBackup, "Failed to get legacy provider backup")
+		return Abort, fmt.Errorf("get the velero legacy backup resource for deletion of %s: %w", backup.Name, err)
+	}
+
+	providerBackups := providerBackupList.Items
+	if legacyProviderBackup != nil {
+		providerBackups = append(providerBackups, *legacyProviderBackup)
+	}
+
+	if len(providerBackups) == 0 {
 		return c.finalizeProviderBackupDeletion(ctx, backup)
 	}
 
-	return c.deleteProviderBackup(ctx, backup, veleroBackup, scopeBackupAndProviderBackup)
-}
-
-func (c *defaultReconciler) deleteProviderBackup(
-	ctx context.Context,
-	backup *backupv1.Backup,
-	providerBackup *velerov1.Backup,
-	scope deletionScope,
-) (action, error) {
-	if isProviderBackupInProgress(providerBackup) {
-		return c.waitForProviderBackupBeforeDeletion(ctx, backup, providerBackup, scope)
-	}
-
-	return c.ensureProviderBackupDeletionRequested(ctx, backup, providerBackup, scope)
+	return c.deleteProviderBackups(ctx, backup, providerBackups)
 }
 
 func (c *defaultReconciler) finalizeProviderBackupDeletion(ctx context.Context, backup *backupv1.Backup) (action, error) {
@@ -264,72 +223,94 @@ func (c *defaultReconciler) finalizeProviderBackupDeletion(ctx context.Context, 
 	return Abort, nil
 }
 
-func (c *defaultReconciler) waitForProviderBackupBeforeDeletion(
+func (c *defaultReconciler) deleteProviderBackups(
 	ctx context.Context,
 	backup *backupv1.Backup,
-	providerBackup *velerov1.Backup,
-	scope deletionScope,
+	providerBackups []velerov1.Backup,
 ) (action, error) {
-	if err := veleroprovider.DeleteVeleroDeleteBackupRequestIfExists(ctx, c.client, backup); err != nil {
-		return Abort, err
+	var inProgressProviderBackups []string
+	var errs []error
+	var reason string
+	var messages []string
+	for _, providerBackup := range providerBackups {
+		if isProviderBackupInProgress(&providerBackup) {
+			reason = reasonWaitingForProviderBackupCompletion
+			inProgressProviderBackups = append(inProgressProviderBackups, providerBackup.Name)
+			c.recorder.Eventf(backup, &providerBackup, corev1.EventTypeNormal, reasonProviderBackupDeletion, actionDeleteProviderBackup, "Waiting for the provider backup to complete")
+			if err := veleroprovider.DeleteVeleroDeleteBackupRequestIfExists(ctx, c.client, &providerBackup); err != nil {
+				errs = append(errs, err)
+			}
+
+			continue
+		}
+
+		c.recorder.Eventf(backup, &providerBackup, corev1.EventTypeNormal, reasonProviderBackupDeletion, actionDeleteProviderBackup, "The provider backup deletion is still in progress")
+		unitReason, unitMessage, err := c.ensureProviderBackupDeletionRequested(ctx, backup, &providerBackup)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+
+		// priority is reasonWaitingForProviderBackupCompletion > reasonBackupDeleting > reasonProviderBackupDeletionRetried
+		if reason == "" || reason == reasonProviderBackupDeletionRetried {
+			reason = unitReason
+		}
+		messages = append(messages, unitMessage)
+	}
+	if len(inProgressProviderBackups) > 0 {
+		messages = slices.Insert(messages, 0, fmt.Sprintf("Waiting for the following provider backups to complete before deleting them: %v", inProgressProviderBackups))
 	}
 
-	deleting := scope.getDeletingCondition(
-		reasonWaitingForProviderBackupCompletion,
-		fmt.Sprintf("Waiting for the provider backup to complete before deleting it (phase: %s)", providerBackup.Status.Phase),
-	)
+	if len(errs) > 0 {
+		messages = slices.Insert(messages, 0, fmt.Sprintf("Errors: %q", errs), "")
+	}
+
+	deleting := metav1.Condition{
+		Type:    backupv1.ConditionDeleting,
+		Status:  metav1.ConditionTrue,
+		Reason:  reason,
+		Message: strings.Join(messages, "\n"),
+	}
 	patchErr := c.patchStatus(ctx, backup, func(status *backupv1.BackupStatus) {
 		meta.SetStatusCondition(&status.Conditions, deleting)
 	})
 	if patchErr != nil {
-		return Abort, fmt.Errorf("patch conditions while waiting for provider backup completion: %w", patchErr)
+		errs = append(errs, fmt.Errorf("patch conditions for backup deletion: %w", patchErr))
 	}
-	c.recorder.Eventf(backup, providerBackup, corev1.EventTypeNormal, reasonProviderBackupDeletion, actionDeleteProviderBackup, "Waiting for the provider backup to complete")
-	return Retry, nil
+
+	logging.Debug(ctx, "Retrying backup reconciliation", "reason", "the provider backup deletion is still in progress")
+	return Retry, errors.Join(errs...)
 }
 
 func (c *defaultReconciler) ensureProviderBackupDeletionRequested(
 	ctx context.Context,
 	backup *backupv1.Backup,
 	providerBackup *velerov1.Backup,
-	scope deletionScope,
-) (action, error) {
-	deleteReq, err := veleroprovider.CreateVeleroDeleteBackupRequestIfNotExists(ctx, c.client, backup)
+) (reason string, message string, err error) {
+	deleteReq, err := veleroprovider.CreateVeleroDeleteBackupRequestIfNotExists(ctx, c.client, providerBackup)
 	if err != nil {
 		c.recorder.Eventf(backup, providerBackup, corev1.EventTypeWarning, reasonProviderBackupDeletionFailed, actionDeleteProviderBackup, "Failed to create provider delete request")
-		return Abort, err
+		return "", "", err
 	}
+
 	// A processed delete request whose provider backup still exists did not achieve its goal:
 	// Velero keeps such a request with its errors instead of removing it together with the backup.
 	// Waiting for it would wait forever, so it is dropped here and recreated on the next pass.
 	if deleteReq.Status.Phase == velerov1.DeleteBackupRequestPhaseProcessed {
-		return c.retryProviderBackupDeletionRequest(ctx, backup, providerBackup, deleteReq, scope)
+		message, err = c.retryProviderBackupDeletionRequest(ctx, backup, providerBackup, deleteReq)
+		return reasonProviderBackupDeletionRetried, message, err
 	}
 
-	waited := conditions.ElapsedInCurrentStatus(backup.Status.Conditions, scope.getWaitAnchor(), c.clock.Now())
-	deleting := scope.getDeletingCondition(
-		reasonBackupDeleting,
-		fmt.Sprintf("%s (phase: %s, running for %s)", scope.getDeletionSubject(), deleteReq.Status.Phase, conditions.FormatWaitDuration(waited)),
+	// The delete request carries the provider errors of a deletion that cannot finish. They
+	// are reported here because they are otherwise only visible on the delete request itself.
+	logging.Debug(ctx, "waiting for the velero backup to be deleted",
+		"providerBackup", providerBackup.Name,
+		"phase", deleteReq.Status.Phase,
+		"providerErrors", deleteReq.Status.Errors,
 	)
-	reportDeleting := conditions.WillChange(backup.Status.Conditions, deleting)
 
-	if err := c.patchStatus(ctx, backup, func(status *backupv1.BackupStatus) {
-		meta.SetStatusCondition(&status.Conditions, deleting)
-	}); err != nil {
-		return Abort, fmt.Errorf("patch conditions to mark backup as deleting: %w", err)
-	}
-	if reportDeleting {
-		// The delete request carries the provider errors of a deletion that cannot finish. They
-		// are reported here because they are otherwise only visible on the delete request itself.
-		logging.Info(ctx, "waiting for the velero backup to be deleted",
-			"phase", deleteReq.Status.Phase,
-			"running for", conditions.FormatWaitDuration(waited),
-			"providerErrors", deleteReq.Status.Errors,
-		)
-	}
-	logging.Debug(ctx, "Retrying backup reconciliation", "reason", "the provider backup deletion is still in progress")
-	c.recorder.Eventf(backup, providerBackup, corev1.EventTypeNormal, reasonProviderBackupDeletion, actionDeleteProviderBackup, "The provider backup deletion is still in progress")
-	return Retry, nil
+	message = fmt.Sprintf("Provider backup %s is deleting (phase: %s)", providerBackup.Name, deleteReq.Status.Phase)
+	return reasonBackupDeleting, message, nil
 }
 
 // retryProviderBackupDeletionRequest drops a delete request the provider processed without deleting
@@ -339,35 +320,20 @@ func (c *defaultReconciler) retryProviderBackupDeletionRequest(
 	backup *backupv1.Backup,
 	providerBackup *velerov1.Backup,
 	deleteReq *velerov1.DeleteBackupRequest,
-	scope deletionScope,
-) (action, error) {
-	if err := veleroprovider.DeleteVeleroDeleteBackupRequestIfExists(ctx, c.client, backup); err != nil {
+) (message string, err error) {
+	if err := veleroprovider.DeleteVeleroDeleteBackupRequestIfExists(ctx, c.client, providerBackup); err != nil {
 		c.recorder.Eventf(backup, providerBackup, corev1.EventTypeWarning, reasonProviderBackupDeletionFailed, actionDeleteProviderBackup, "Failed to delete the processed provider delete request")
-		return Abort, err
+		return "", err
 	}
 
-	deleting := scope.getDeletingCondition(
-		reasonProviderBackupDeletionRetried,
-		fmt.Sprintf("The provider processed the deletion request without deleting the backup (provider errors: %s)", formatProviderErrors(deleteReq.Status.Errors)),
+	logging.Debug(ctx, "deleting velero backup deletion request",
+		"providerBackup", providerBackup.Name,
+		"reason", "the request was processed but the velero backup still exists",
+		"providerErrors", deleteReq.Status.Errors,
 	)
-
-	report := conditions.WillChange(backup.Status.Conditions, deleting)
-
-	if err := c.patchStatus(ctx, backup, func(status *backupv1.BackupStatus) {
-		meta.SetStatusCondition(&status.Conditions, deleting)
-	}); err != nil {
-		return Abort, fmt.Errorf("patch conditions to retry the provider backup deletion: %w", err)
-	}
-
-	if report {
-		logging.Info(ctx, "recreating the velero delete backup request",
-			"reason", "the request was processed but the velero backup still exists",
-			"providerErrors", deleteReq.Status.Errors,
-		)
-		c.recorder.Eventf(backup, providerBackup, corev1.EventTypeWarning, reasonProviderBackupDeletionRetried, actionDeleteProviderBackup, deleting.Message)
-	}
-	logging.Debug(ctx, "Retrying backup reconciliation", "reason", "the processed provider delete request must be recreated")
-	return Retry, nil
+	message = fmt.Sprintf("The provider processed the deletion request for %s without deleting the backup (provider errors: %s)", providerBackup.Name, formatProviderErrors(deleteReq.Status.Errors))
+	c.recorder.Eventf(backup, providerBackup, corev1.EventTypeWarning, reasonProviderBackupDeletionRetried, actionDeleteProviderBackup, message)
+	return message, nil
 }
 
 func formatProviderErrors(providerErrors []string) string {
@@ -426,6 +392,7 @@ func (c *defaultReconciler) ensureOrphanedBackupDeleted(ctx context.Context, bac
 // the restore of canceled backups the provider backups will be deleted after they terminate, while our own
 // backup resources will be kept for failure history.
 func (c *defaultReconciler) ensureCanceledProviderBackupDeleted(ctx context.Context, backup *backupv1.Backup) (action, error) {
+	// FIXME: we should not look at conditions
 	if !meta.IsStatusConditionTrue(backup.Status.Conditions, backupv1.ConditionCanceled) ||
 		backup.Status.StartTimestamp.IsZero() {
 		return Next, nil
@@ -439,7 +406,8 @@ func (c *defaultReconciler) ensureCanceledProviderBackupDeleted(ctx context.Cont
 		return c.completeCanceledProviderBackupDeletion(ctx, backup)
 	}
 
-	return c.deleteProviderBackup(ctx, backup, providerBackup, scopeProviderBackupOnly)
+	// TODO: this does not work here
+	return c.deleteProviderBackups(ctx, backup, providerBackup)
 }
 
 func (c *defaultReconciler) completeCanceledProviderBackupDeletion(ctx context.Context, backup *backupv1.Backup) (action, error) {

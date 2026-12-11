@@ -10,7 +10,6 @@ import (
 	"github.com/cloudogu/k8s-backup-operator/internal/logging"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	k8sv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
 	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -57,7 +56,7 @@ func CreateVeleroUnitBackupResource(
 
 // CreateVeleroDeleteBackupRequestIfNotExists returns the Velero DeleteBackupRequest belonging to the given backup.
 // If the request does not exist, it is created.
-func CreateVeleroDeleteBackupRequestIfNotExists(ctx context.Context, k8sClient client.Client, backup *k8sv1.Backup) (*velerov1.DeleteBackupRequest, error) {
+func CreateVeleroDeleteBackupRequestIfNotExists(ctx context.Context, k8sClient client.Client, backup *velerov1.Backup) (*velerov1.DeleteBackupRequest, error) {
 	deleteBackupRequest := &velerov1.DeleteBackupRequest{}
 	err := k8sClient.Get(ctx, client.ObjectKeyFromObject(backup), deleteBackupRequest)
 	if apierrors.IsNotFound(err) {
@@ -81,7 +80,7 @@ func CreateVeleroDeleteBackupRequestIfNotExists(ctx context.Context, k8sClient c
 
 // DeleteVeleroDeleteBackupRequestIfExists deletes the Velero DeleteBackupRequest belonging to the given backup.
 // An already absent request is not an error.
-func DeleteVeleroDeleteBackupRequestIfExists(ctx context.Context, k8sClient client.Client, backup *k8sv1.Backup) error {
+func DeleteVeleroDeleteBackupRequestIfExists(ctx context.Context, k8sClient client.Client, backup *velerov1.Backup) error {
 	deleteBackupRequest := &velerov1.DeleteBackupRequest{}
 	err := k8sClient.Get(ctx, client.ObjectKeyFromObject(backup), deleteBackupRequest)
 	if apierrors.IsNotFound(err) {
