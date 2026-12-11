@@ -50,20 +50,6 @@ const (
 	throwawayReplicas    int32 = 2
 )
 
-// TODO Extend Tests
-// Actual:
-// 1 - Simple Restore, Scale-Down checked, Provider created per unit checked, Scale-Up checked, backup-scope resource of restored and of foreign component checked, workloads ready checked, ignore on further reconcile checked
-// 2 - Simple Delete, Provider deletion of all units before Cloudogu Restore checked,
-// 3 - Multiple Restore, Lease checked, start second after first checked
-
-// TODO
-// Check deletion policy Annotation on SAPR
-// Check enabled maintenance mode
-// Check no more provider execution after timeout
-// Check disabled maintenance mode after success
-// Check disabled maintenance mode after timeout
-// Check deleted not started provider restores after timeout
-
 // Restore is a namespace-wide destructive operation: it scales down the workloads of every restored
 // dogu and component, deletes the restored dogus, and deletes every ConfigMap, Secret and PVC
 // labeled with the backup scope of a restored component. It therefore must never run concurrently
