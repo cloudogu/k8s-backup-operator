@@ -2,15 +2,15 @@
 
 A CES restore restores a CES backup into the namespace. The restore controller determines which backup units of the
 backup to restore and creates an associated Velero restore for each one. `ProviderSucceeded` summarizes the
-results across those units. With `spec.excludedDogus`, `spec.excludedComponents` and options, the restore can be applied 
-only in parts. A legacy backup without units is restored as a whole by a single Velero restore with the same name of the 
+results across those units. With `spec.excludedDogus`, `spec.excludedComponents` and options, the restore can be applied
+only in parts. A legacy backup without units is restored as a whole by a single Velero restore with the same name of the
 CES restore.
 
 The controller works in stages: each reconciliation runs the stages in order until one of them writes the restore, has
 to wait, or fails. Conditions record progress, but the cluster resources stay the source of truth, so a restarted
 operator resumes where the previous run stopped. Unlike the backup controller, the restore controller also watches its
-own Velero restores. Their phase changes trigger the next reconciliation directly. Timed requeues are after the creation 
-of the velero resources only needed as a safety net.
+own Velero restores. Their phase changes trigger the next reconciliation directly. After the Velero resources have been
+created, timed requeues are usually only a safety net.
 
 ## Restore Workflow
 
@@ -69,8 +69,8 @@ into a `Succeeded` condition once and keeps writing `status.status` for older cl
 - The [restore state](../../internal/controller/restore/state) collects the backup units of the source backup and
   decides which units to restore.
 - The [Velero restore logic](../../internal/provider/velero/restore.go) creates, observes and deletes the Velero restores.
-- [scale.go](../../internal/controller/restore/scale.go) scales the workloads down and up again. And 
-[cleanup.go](../../internal/cleanup/cleanup.go) handles the deletion of the resources to be restored.
+- [scale.go](../../internal/controller/restore/scale.go) scales the workloads down and up again.
+  [cleanup.go](../../internal/cleanup/cleanup.go) handles the deletion of the resources to be restored.
 
 ## Acceptance Tests
 
@@ -81,4 +81,14 @@ against a disposable cluster, with `K8S_TEST_CLUSTER_KUBECONFIG` pointing to exa
 K8S_TEST_CLUSTER_KUBECONFIG=/absolute/path/to/kubeconfig make acceptance-test-restore
 ```
 
-`GINKGO_FOCUS='<regex>'` runs a single spec.
+The cluster must meet the following requirements:
+
+- At least one component owns resources labeled `k8s.cloudogu.com/backup-scope`, so that the backup contains a
+  component unit.
+- No deployment still carries the label `k8s.cloudogu.com/restore-scaledown-replicas` from an aborted restore.
+  Otherwise, the specs fail immediately and the label has to be removed manually first.
+
+The timeout spec does not need an adjusted `RESTORE_TIMEOUT_MINUTES`, it moves `status.startTimestamp` into the past.
+It scales Velero to 0 as soon as the first Velero restore appears and then needs at least one unfinished unit. The
+cluster should therefore produce at least two backup units, ideally including a large one (e.g. with `lop-idp`). If all
+units have already finished, the spec aborts with a corresponding message.

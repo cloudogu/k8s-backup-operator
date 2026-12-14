@@ -99,7 +99,7 @@ acceptance-test-restore: ## Run only the Restore acceptance specs. DESTRUCTIVE -
 	@$(MAKE) --no-print-directory acceptance-test GINKGO_LABEL_FILTER=restore
 
 .PHONY: acceptance-test-backup
-acceptance-test-backup: ## Run only the Restore acceptance specs. DESTRUCTIVE - disposable clusters only.
+acceptance-test-backup: ## Run only the Backup acceptance specs. DESTRUCTIVE - disposable clusters only.
 	@$(MAKE) --no-print-directory acceptance-test GINKGO_LABEL_FILTER=backup
 
 .PHONY: acceptance-test-backupschedule
