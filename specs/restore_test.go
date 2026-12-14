@@ -72,7 +72,7 @@ var _ = Describe("Restore", Serial, Ordered, Label("restore"), func() {
 	// restoredComponent is a component of the backup. It is read from the backup, because which
 	// components are backed up depends on the cluster.
 	var restoredComponent string
-	// unitBackupNames are the provider backups of the units, one provider restore is expected per unit.
+	// unitBackupNames are the provider backups of the units.
 	var unitBackupNames []string
 
 	BeforeAll(func(ctx SpecContext) {
@@ -383,13 +383,12 @@ var _ = Describe("Restore", Serial, Ordered, Label("restore"), func() {
 			Eventually(func(g Gomega) {
 				g.Expect(providerRestoresOf(ctx, g, timeoutKey)).ShouldNot(BeEmpty())
 			}).
-				WithTimeout(10 * time.Minute).
+				WithTimeout(5 * time.Minute).
 				WithPolling(time.Second).
 				Should(Succeed())
 
 			// This could be flaky if all restore units are completed before velero is scaled down.
-			// But with lop-idp installed (as condition for the whole acceptance test), the component unit should
-			// not finish before the scale down.
+			// But with lop-idp installed, the component unit should not finish before the scale down.
 			scaleDeploymentAndWait(ctx, providerKey, 0)
 		})
 
