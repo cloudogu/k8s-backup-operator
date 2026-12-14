@@ -22,14 +22,18 @@ oder einen anderen Restore zählt also nicht mit.
 1. Der Controller initialisiert die Conditions `Succeeded`, `Prepared`, `ProviderSucceeded` und `WorkloadsRecovered`
    mit `Unknown`, setzt Finalizer und Labels und übernimmt das
    [gemeinsame Backup-/Restore-Lease](parallel_access_de.md).
-2. Bevor etwas Destruktives passiert, prüft er, ob Velero bereit ist und ob sich das Backup wie angefordert
-   wiederherstellen lässt: Das Backup muss existieren, die Ausschlüsse müssen dazu passen und die
+2. Bevor etwas Destruktives passiert, wartet er, bis Velero bereit ist (`Prepared=False`), und prüft, ob sich das
+   Backup wie angefordert wiederherstellen lässt: Das Backup muss existieren, die Ausschlüsse müssen dazu passen und die
    wiederherzustellenden Backup-Units müssen verwendbar sein. Außerdem darf kein Velero-Restore mit einem der erwarteten
    Namen unter einem anderen Owner im Cluster liegen. Schlägt eine Prüfung fehl, endet der Restore mit
    `Succeeded=False`.
-3. Er aktiviert den Wartungsmodus (Best Effort), skaliert die Workloads herunter und löscht die Ressourcen, die
-   wiederhergestellt werden (`Prepared=True`).
-4. Er erstellt die Velero-Restores der Units und wartet auf ihre Ergebnisse (`ProviderSucceeded`).
+3. Er aktiviert den Wartungsmodus (Best Effort), schützt die `ServiceAccountRequests` der wiederhergestellten Dogus
+   und Components (`k8s.cloudogu.com/deletion-policy: keep-service-account`), löscht die Ressourcen, die
+   wiederhergestellt werden, und skaliert danach die Workloads herunter (`Prepared=True`). Das Herunterskalieren folgt
+   dem Löschen, damit der Dogu-Operator die Workloads nicht wieder hochskaliert.
+4. Er erstellt die Velero-Restores der Units nacheinander: Die nächste Unit startet erst, wenn die vorherige beendet
+   ist. Jedes Velero-Restore erhält per Resource-Modifier die Annotation `wasRestored: yes` an den Dogus. Das Ergebnis
+   steht in `ProviderSucceeded`.
 5. Er skaliert die Workloads wieder hoch, wartet bis sie bereit sind, entfernt die temporären Replica-Labels und
    deaktiviert den Wartungsmodus. Erst dann setzt er `WorkloadsRecovered=True` und `Succeeded=True`, womit das Lease
    frei wird.
@@ -39,8 +43,8 @@ als Owner, werden Vorbereitung und Prüfungen übersprungen.
 
 ## Fehler und Löschung
 
-Schlägt der Velero-Restore einer Unit fehl, setzt der Controller `ProviderSucceeded=False` und durchläuft die
-Wiederherstellung der Workloads trotzdem: Er skaliert sie wieder hoch und deaktiviert den Wartungsmodus, damit man sich
+Schlägt der Velero-Restore einer Unit fehl, laufen die übrigen Units trotzdem (Best Effort). Sind alle beendet, setzt
+der Controller `ProviderSucceeded=False` und durchläuft die Wiederherstellung der Workloads: Er skaliert sie wieder hoch und deaktiviert den Wartungsmodus, damit man sich
 am System anmelden und den Fehler analysieren kann. Erst danach setzt er `Succeeded=False`.
 
 Läuft der Timeout ab, während der Controller noch auf ein bereites Velero wartet, endet der Restore mit

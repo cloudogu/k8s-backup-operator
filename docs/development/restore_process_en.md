@@ -20,13 +20,18 @@ restore therefore does not count.
 
 1. The controller initializes the conditions `Succeeded`, `Prepared`, `ProviderSucceeded` and `WorkloadsRecovered`
    as `Unknown`, adds its finalizer and labels, and acquires the [shared lease for backup and restore](parallel_access_en.md).
-2. Before anything destructive happens, it checks that Velero is ready and that the backup can be restored as requested.
+2. Before anything destructive happens, it waits until Velero is ready (`Prepared=False`) and checks that the backup
+   can be restored as requested.
    This includes checking that the backup exists, the exclusions match it, and the backup units being restored are usable.
    It also checks that no Velero restore with one of the expected names belongs to someone else. A failed check ends the
    restore with `Succeeded=False`.
-3. It activates maintenance mode (best effort), scales down the workloads and deletes the resources that are about to be
-   restored (`Prepared=True`).
-4. It creates the Velero restores of the units and waits for their results (`ProviderSucceeded`).
+3. It activates maintenance mode (best effort), protects the `ServiceAccountRequests` of the restored dogus and
+   components (`k8s.cloudogu.com/deletion-policy: keep-service-account`), deletes the resources that are about to be
+   restored and then scales down the workloads (`Prepared=True`). Scaling down follows the deletion, so that the dogu
+   operator does not scale the workloads up again.
+4. It creates the Velero restores of the units one after another: the next unit starts once the previous one finished.
+   Each Velero restore adds the annotation `wasRestored: yes` to the dogus via a resource modifier. The result is
+   reported in `ProviderSucceeded`.
 5. It scales the workloads back up, waits until they are ready, removes the temporary replica labels and deactivates
    maintenance mode. Only then does it set `WorkloadsRecovered=True` and `Succeeded=True`, which releases the lease.
 
@@ -35,8 +40,8 @@ preparation steps and checks are skipped.
 
 ## Failure and Deletion
 
-If Velero fails the restore of a unit, the controller sets `ProviderSucceeded=False` and runs the workload recovery
-nonetheless: it scales the workloads back up and deactivates maintenance mode, so that one can log in to the system and
+If Velero fails the restore of a unit, the remaining units still run (best effort). Once all of them finished, the
+controller sets `ProviderSucceeded=False` and runs the workload recovery: it scales the workloads back up and deactivates maintenance mode, so that one can log in to the system and
 analyze the failure. Only then does it set `Succeeded=False`.
 
 If the timeout expires while the controller still waits for Velero to become ready, the restore ends with

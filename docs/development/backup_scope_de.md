@@ -45,6 +45,8 @@ Der Cleanup vor einem Restore löscht dann den Producer, und der Service-Account
 `ServiceAccountRequests` dieses Producers.
 Stellt der Restore den Producer wieder her, rotiert der Service-Account-Operator den Account und legt die Secrets mit
 neuen Credentials an, sodass sie wieder zu den neuen Daten passen.
+Damit der Account selbst dabei erhalten bleibt, annotiert der Operator vor dem Cleanup die `ServiceAccountRequests` der
+wiederhergestellten Dogus und Components mit `k8s.cloudogu.com/deletion-policy: keep-service-account`.
 
 ## Restore-Verhalten für Component Ressourcen
 
@@ -55,17 +57,18 @@ Component-Ressourcen werden nur gelöscht, wenn ihr Label `k8s.cloudogu.com/comp
 Per `excludedDogus`, `excludedComponents` oder `options.ignoreV2Dogus` ausgeschlossene Dogus und Components bleiben unverändert.
 Bei einem Restore aus einem Legacy-Backup werden weiterhin alle Dogus und alle Ressourcen mit `k8s.cloudogu.com/backup-scope` gelöscht.
 
-Wenn ein Workload eine solche zusätzliche Ressource mountet oder anderweitig verwendet, muss er vor dem Restore herunter- und nach dem Restore wieder hochskaliert werden.
-Dafür muss der Workload mit `k8s.cloudogu.com/restore-scaledown-scope` gelabelt sein.
-Andernfalls können Pods weiter auf Ressourcen zugreifen, die gerade gelöscht und neu erstellt werden.
+Workloads, die eine solche Ressource mounten oder anderweitig verwenden, werden vor dem Restore herunter- und danach
+wieder hochskaliert. Der Operator wählt sie über `k8s.cloudogu.com/component.name` (bzw. `k8s.cloudogu.com/dogu.name`)
+der wiederhergestellten Components und V3-Dogus aus. Workloads ohne dieses Label werden nicht herunterskaliert.
 
 Der Restore-Ablauf ist:
 
 1. Das System wird in den Maintenance Mode versetzt.
-2. Für den Restore markierte Workloads werden herunterskaliert.
+2. Die `ServiceAccountRequests` der wiederhergestellten Dogus und Components werden geschützt.
 3. Dogus (inklusive ihrer PVCs) und Component-Ressourcen aus dem Restore-Umfang werden gelöscht.
-4. Der Restore wird beim konfigurierten Provider ausgelöst.
-5. Die zuvor herunterskalierten Workloads werden wieder hochskaliert.
+4. Die Workloads der wiederhergestellten Dogus und Components werden herunterskaliert.
+5. Die Units werden nacheinander beim Provider wiederhergestellt.
+6. Die Workloads werden wieder hochskaliert.
 
 ## Labels
 
@@ -83,25 +86,16 @@ metadata:
     k8s.cloudogu.com/backup-scope: component-a
 ```
 
-### `k8s.cloudogu.com/restore-scaledown-scope`
+### `k8s.cloudogu.com/component.name`
 
-Dieses Label wird auf Workloads gesetzt, die Ressourcen mit `k8s.cloudogu.com/backup-scope` mounten oder anderweitig davon abhängen.
-Der Operator prüft derzeit nur, ob dieses Label vorhanden ist. Der konkrete Label-Wert wird beim Herunter- und Hochskalieren nicht ausgewertet.
-
-Beispiel:
+Ordnet Ressourcen und Workloads einer Component zu. Sie werden nur gelöscht bzw. herunterskaliert, wenn diese Component
+wiederhergestellt wird.
 
 ```yaml
 metadata:
   labels:
-    k8s.cloudogu.com/restore-scaledown-scope: component-a
+    k8s.cloudogu.com/component.name: component-a
 ```
-
-Das bedeutet:
-
-- Ressourcen mit `k8s.cloudogu.com/backup-scope: component-a` werden in diesem Scope gelöscht und wiederhergestellt.
-- Workloads mit `k8s.cloudogu.com/restore-scaledown-scope` werden vor dem Restore herunterskaliert und danach wieder hochskaliert.
-
-In der Praxis kann derselbe Wert weiterhin zur Dokumentation und zur besseren Nachvollziehbarkeit verwendet werden, er wird vom Backup-Operator aktuell aber nicht interpretiert.
 
 ### `k8s.cloudogu.com/restore-scaledown-replicas`
 
@@ -114,8 +108,7 @@ Dieses Label sollte nicht manuell gesetzt oder gepflegt werden.
 
 Wenn eine Komponente ein PVC verwendet, das gesichert und wiederhergestellt werden soll:
 
-1. Das PVC mit `k8s.cloudogu.com/backup-scope: component-a` labeln.
-2. Jeden Workload, der dieses PVC mountet, mit `k8s.cloudogu.com/restore-scaledown-scope: component-a` labeln.
-3. `k8s.cloudogu.com/restore-scaledown-replicas` nicht selbst setzen; dieses Label wird während des Restores vom Operator geschrieben und wieder entfernt.
-
-Im Beispiel wird derselbe Wert aus Gründen der Lesbarkeit verwendet. Die aktuelle Implementierung verlangt für `k8s.cloudogu.com/restore-scaledown-scope` jedoch nur die Existenz des Labels.
+1. Das PVC mit `k8s.cloudogu.com/backup-scope` und `k8s.cloudogu.com/component.name: component-a` labeln.
+2. Jeden Workload, der dieses PVC mountet, mit `k8s.cloudogu.com/component.name: component-a` labeln.
+3. `k8s.cloudogu.com/restore-scaledown-replicas` nicht selbst setzen; dieses Label wird während des Restores vom Operator
+   geschrieben und wieder entfernt.
