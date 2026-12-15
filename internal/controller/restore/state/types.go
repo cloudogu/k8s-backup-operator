@@ -44,12 +44,20 @@ type RestoreState struct {
 	Kind Kind
 	// Units are the units of the backup in restore order; a legacy backup has the single unit legacy.
 	Units []UnitBackup
+	// Coverage defines whether the backup contains the whole system.
+	Coverage backupv1.BackupCoverage
+	// BlueprintID contains the ID of the blueprint which was installed at the time of the backup.
+	BlueprintID string
+	// FQDN and Domain describe the system at the time of the backup. They are empty if the provider backup of the
+	// global-config unit is missing.
+	FQDN   string
+	Domain string
 	// V2Dogus are the dogus of the V2 blob.
-	V2Dogus []string
+	V2Dogus []backupv1.DoguVersion
 	// V3Dogus are the dogus of all v3 dogu units.
-	V3Dogus []string
+	V3Dogus []backupv1.DoguVersion
 	// Components are the components of the components unit.
-	Components []string
+	Components []backupv1.ComponentVersion
 }
 
 // UnitBackup is a unit of the backup with its provider backup.
@@ -71,21 +79,48 @@ func (s RestoreState) UnitsToRestore(spec backupv1.RestoreSpec) []UnitBackup {
 }
 
 // RestoredComponents returns the components without the excluded ones.
-func (s RestoreState) RestoredComponents(spec backupv1.RestoreSpec) []string {
-	return slices.DeleteFunc(slices.Clone(s.Components), func(component string) bool {
-		return slices.Contains(spec.ExcludedComponents, component)
+func (s RestoreState) RestoredComponents(spec backupv1.RestoreSpec) []backupv1.ComponentVersion {
+	return slices.DeleteFunc(slices.Clone(s.Components), func(component backupv1.ComponentVersion) bool {
+		return slices.Contains(spec.ExcludedComponents, component.Name)
 	})
 }
 
 // RestoredDogus returns the V2 and V3 dogus without the ignored or excluded ones.
-func (s RestoreState) RestoredDogus(spec backupv1.RestoreSpec) (v2Dogus, v3Dogus []string) {
+func (s RestoreState) RestoredDogus(spec backupv1.RestoreSpec) (v2Dogus, v3Dogus []backupv1.DoguVersion) {
 	if !ptr.Deref(spec.Options, backupv1.UnitOptions{}).IgnoreV2Dogus {
 		v2Dogus = slices.Clone(s.V2Dogus)
 	}
-	v3Dogus = slices.DeleteFunc(slices.Clone(s.V3Dogus), func(dogu string) bool {
-		return slices.Contains(spec.ExcludedDogus, dogu)
+	v3Dogus = slices.DeleteFunc(slices.Clone(s.V3Dogus), func(dogu backupv1.DoguVersion) bool {
+		return slices.Contains(spec.ExcludedDogus, dogu.Name)
 	})
 	return v2Dogus, v3Dogus
+}
+
+// DoguNames returns the names of the dogus.
+func DoguNames(dogus []backupv1.DoguVersion) []string {
+	var names []string
+	for _, dogu := range dogus {
+		names = append(names, dogu.Name)
+	}
+	return names
+}
+
+// ComponentNames returns the names of the components.
+func ComponentNames(components []backupv1.ComponentVersion) []string {
+	var names []string
+	for _, component := range components {
+		names = append(names, component.Name)
+	}
+	return names
+}
+
+// RestoreCoverage returns partial if the spec excludes or ignores parts of the backup, else full.
+// A legacy backup is always restored as a whole.
+func (s RestoreState) RestoreCoverage(spec backupv1.RestoreSpec) backupv1.BackupCoverage {
+	if len(s.UnitsToRestore(spec)) < len(s.Units) || len(s.RestoredComponents(spec)) < len(s.Components) {
+		return backupv1.BackupCoveragePartial
+	}
+	return backupv1.BackupCoverageFull
 }
 
 // InvalidExclusions describes each exclusion or option not matching the backup; empty if all match.
@@ -100,7 +135,7 @@ func (s RestoreState) InvalidExclusions(spec backupv1.RestoreSpec) []string {
 	var invalid []string
 	for _, dogu := range spec.ExcludedDogus {
 		switch {
-		case slices.Contains(s.V2Dogus, dogu):
+		case slices.Contains(DoguNames(s.V2Dogus), dogu):
 			invalid = append(invalid, fmt.Sprintf("excludedDogus: %s is a V2 dogu", dogu))
 		case !slices.ContainsFunc(s.Units, func(unit UnitBackup) bool {
 			return unit.Type == backupv1.UnitTypeDogu && unit.Name == dogu
@@ -109,7 +144,7 @@ func (s RestoreState) InvalidExclusions(spec backupv1.RestoreSpec) []string {
 		}
 	}
 	for _, component := range spec.ExcludedComponents {
-		if !slices.Contains(s.Components, component) {
+		if !slices.Contains(ComponentNames(s.Components), component) {
 			invalid = append(invalid, fmt.Sprintf("excludedComponents: %s is not in the backup", component))
 		}
 	}

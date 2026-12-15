@@ -20,7 +20,7 @@ func unitState() RestoreState {
 	return RestoreState{
 		Kind:       KindUnits,
 		Units:      []UnitBackup{globalConfigUnit, componentsUnit, doguV2Unit, postfixUnit, redmineUnit},
-		Components: []string{"k8s-loki", "k8s-velero"},
+		Components: []backupv1.ComponentVersion{{Name: "k8s-loki", Version: "3.3.2-1"}, {Name: "k8s-velero", Version: "10.0.1-1"}},
 	}
 }
 
@@ -110,26 +110,54 @@ func TestRestoreState_UnitsToRestore_KeepsTheState(t *testing.T) {
 func TestRestoreState_RestoredComponents(t *testing.T) {
 	state := unitState()
 
-	assert.Equal(t, []string{"k8s-loki", "k8s-velero"}, state.RestoredComponents(backupv1.RestoreSpec{}))
-	assert.Equal(t, []string{"k8s-velero"}, state.RestoredComponents(backupv1.RestoreSpec{ExcludedComponents: []string{"k8s-loki"}}))
+	assert.Equal(t, state.Components, state.RestoredComponents(backupv1.RestoreSpec{}))
+	assert.Equal(t, []backupv1.ComponentVersion{{Name: "k8s-velero", Version: "10.0.1-1"}},
+		state.RestoredComponents(backupv1.RestoreSpec{ExcludedComponents: []string{"k8s-loki"}}))
 	assert.Empty(t, state.RestoredComponents(backupv1.RestoreSpec{ExcludedComponents: []string{"k8s-loki", "k8s-velero"}}))
 }
 
+func TestRestoreState_RestoreCoverage(t *testing.T) {
+	legacy := RestoreState{Kind: KindLegacy, Units: []UnitBackup{{Type: UnitTypeLegacy}}}
+
+	tests := []struct {
+		name  string
+		state RestoreState
+		spec  backupv1.RestoreSpec
+		want  backupv1.BackupCoverage
+	}{
+		{name: "all units", state: unitState(), want: backupv1.BackupCoverageFull},
+		{name: "ignored global-config", state: unitState(), spec: backupv1.RestoreSpec{Options: &backupv1.UnitOptions{IgnoreGlobalConfig: true}}, want: backupv1.BackupCoveragePartial},
+		{name: "ignored V2 dogus", state: unitState(), spec: backupv1.RestoreSpec{Options: &backupv1.UnitOptions{IgnoreV2Dogus: true}}, want: backupv1.BackupCoveragePartial},
+		{name: "excluded V3 dogu", state: unitState(), spec: backupv1.RestoreSpec{ExcludedDogus: []string{"redmine"}}, want: backupv1.BackupCoveragePartial},
+		{name: "a single excluded component keeps the components unit", state: unitState(), spec: backupv1.RestoreSpec{ExcludedComponents: []string{"k8s-loki"}}, want: backupv1.BackupCoveragePartial},
+		{name: "legacy backup", state: legacy, want: backupv1.BackupCoverageFull},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tt.state.RestoreCoverage(tt.spec))
+		})
+	}
+}
+
 func TestRestoreState_RestoredDogus(t *testing.T) {
+	cas := backupv1.DoguVersion{Name: "cas", Version: "7.0.0-1"}
+	ldap := backupv1.DoguVersion{Name: "ldap", Version: "2.6.8-1"}
+	postfix := backupv1.DoguVersion{Name: "postfix", Version: "3.8.4-1"}
+	redmine := backupv1.DoguVersion{Name: "redmine", Version: "5.1.3-1"}
 	state := unitState()
-	state.V2Dogus = []string{"cas", "ldap"}
-	state.V3Dogus = []string{"postfix", "redmine"}
+	state.V2Dogus = []backupv1.DoguVersion{cas, ldap}
+	state.V3Dogus = []backupv1.DoguVersion{postfix, redmine}
 
 	tests := []struct {
 		name   string
 		spec   backupv1.RestoreSpec
-		wantV2 []string
-		wantV3 []string
+		wantV2 []backupv1.DoguVersion
+		wantV3 []backupv1.DoguVersion
 	}{
-		{name: "no exclusions", spec: backupv1.RestoreSpec{}, wantV2: []string{"cas", "ldap"}, wantV3: []string{"postfix", "redmine"}},
-		{name: "excluded dogu", spec: backupv1.RestoreSpec{ExcludedDogus: []string{"redmine"}}, wantV2: []string{"cas", "ldap"}, wantV3: []string{"postfix"}},
-		{name: "all dogus excluded", spec: backupv1.RestoreSpec{ExcludedDogus: []string{"postfix", "redmine"}}, wantV2: []string{"cas", "ldap"}, wantV3: []string{}},
-		{name: "ignore v2 dogus", spec: backupv1.RestoreSpec{Options: &backupv1.UnitOptions{IgnoreV2Dogus: true}}, wantV2: nil, wantV3: []string{"postfix", "redmine"}},
+		{name: "no exclusions", spec: backupv1.RestoreSpec{}, wantV2: []backupv1.DoguVersion{cas, ldap}, wantV3: []backupv1.DoguVersion{postfix, redmine}},
+		{name: "excluded dogu", spec: backupv1.RestoreSpec{ExcludedDogus: []string{"redmine"}}, wantV2: []backupv1.DoguVersion{cas, ldap}, wantV3: []backupv1.DoguVersion{postfix}},
+		{name: "all dogus excluded", spec: backupv1.RestoreSpec{ExcludedDogus: []string{"postfix", "redmine"}}, wantV2: []backupv1.DoguVersion{cas, ldap}, wantV3: []backupv1.DoguVersion{}},
+		{name: "ignore v2 dogus", spec: backupv1.RestoreSpec{Options: &backupv1.UnitOptions{IgnoreV2Dogus: true}}, wantV2: nil, wantV3: []backupv1.DoguVersion{postfix, redmine}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -139,7 +167,14 @@ func TestRestoreState_RestoredDogus(t *testing.T) {
 		})
 	}
 	// the state itself is not changed
-	assert.Equal(t, []string{"postfix", "redmine"}, state.V3Dogus)
+	assert.Equal(t, []backupv1.DoguVersion{postfix, redmine}, state.V3Dogus)
+}
+
+func TestDoguAndComponentNames(t *testing.T) {
+	assert.Equal(t, []string{"cas", "ldap"}, DoguNames([]backupv1.DoguVersion{{Name: "cas", Version: "1"}, {Name: "ldap", Version: "2"}}))
+	assert.Empty(t, DoguNames(nil))
+	assert.Equal(t, []string{"k8s-loki"}, ComponentNames([]backupv1.ComponentVersion{{Name: "k8s-loki", Version: "1"}}))
+	assert.Empty(t, ComponentNames(nil))
 }
 
 func TestProviderRestoreName(t *testing.T) {
@@ -187,8 +222,8 @@ func TestRestoreState_InvalidExclusions(t *testing.T) {
 			{Type: backupv1.UnitTypeComponents, ProviderBackup: &ProviderBackup{}},
 			{Type: backupv1.UnitTypeDogu, Name: "redmine", ProviderBackup: &ProviderBackup{}},
 		},
-		V2Dogus:    []string{"cockpit"},
-		Components: []string{"k8s-loki"},
+		V2Dogus:    []backupv1.DoguVersion{{Name: "cockpit"}},
+		Components: []backupv1.ComponentVersion{{Name: "k8s-loki"}},
 	}
 	withoutComponents := unitBased
 	withoutComponents.Components = nil

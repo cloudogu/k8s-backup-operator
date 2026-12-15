@@ -61,7 +61,7 @@ func TestCollect_Legacy(t *testing.T) {
 }
 
 func TestCollect_Units(t *testing.T) {
-	globalConfig := unitBackup("global-config", map[string]string{"k8s.cloudogu.com/backup-fqdn": "ces.local"})
+	globalConfig := unitBackup("global-config", map[string]string{"k8s.cloudogu.com/backup-fqdn": "ces.local", "k8s.cloudogu.com/backup-domain": "local"})
 	components := unitBackup("components", map[string]string{"k8s.cloudogu.com/backup-components": componentsAnnotation})
 	doguV2 := unitBackup("doguv2", nil)
 	redmine := doguV3UnitBackup("redmine", "5.1.3-1")
@@ -94,8 +94,28 @@ func TestCollect_Units(t *testing.T) {
 	assert.Equal(t, "redmine", got.Units[4].Name)
 	assert.Equal(t, &ProviderBackup{Name: "mybackup-dogu-redmine", Phase: velerov1.BackupPhaseCompleted}, got.Units[4].ProviderBackup)
 
-	assert.Equal(t, []string{"cockpit", "nginx"}, got.V2Dogus)
-	assert.Equal(t, []string{"k8s-loki", "k8s-velero"}, got.Components)
+	assert.Equal(t, backupv1.BackupCoverageFull, got.Coverage)
+	assert.Equal(t, "myBlueprint", got.BlueprintID)
+	assert.Equal(t, "ces.local", got.FQDN)
+	assert.Equal(t, "local", got.Domain)
+	assert.Equal(t, []backupv1.DoguVersion{{Name: "cockpit", Version: "1.2.3"}, {Name: "nginx", Version: "1.26.1-1"}}, got.V2Dogus)
+	assert.Equal(t, []backupv1.DoguVersion{{Name: "redmine", Version: "5.1.3-1"}, {Name: "postfix", Version: "3.8.4-1"}}, got.V3Dogus)
+	assert.Equal(t, []backupv1.ComponentVersion{{Name: "k8s-loki", Version: "3.3.2-1"}, {Name: "k8s-velero", Version: "10.0.1-1"}}, got.Components)
+}
+
+func TestCollect_NoSystemWithoutTheGlobalConfigUnitBackup(t *testing.T) {
+	doguV2 := unitBackup("doguv2", nil)
+
+	restore := &backupv1.Restore{
+		Name: testRestoreName, Namespace: testNamespace,
+		Spec: backupv1.RestoreSpec{BackupName: testBackupName},
+	}
+	got, err := NewCollector(fakeClientBuilder(t, doguV2).Build()).Collect(t.Context(), restore)
+
+	require.NoError(t, err)
+	assert.Empty(t, got.FQDN)
+	assert.Empty(t, got.Domain)
+	assert.Equal(t, "myBlueprint", got.BlueprintID)
 }
 
 func TestCollect_ComponentsFromAnotherUnitBackupIfTheComponentsBackupIsMissing(t *testing.T) {
@@ -112,7 +132,7 @@ func TestCollect_ComponentsFromAnotherUnitBackupIfTheComponentsBackupIsMissing(t
 	// global-config first, components second
 	assert.Equal(t, backupv1.UnitTypeComponents, got.Units[1].Type)
 	assert.Nil(t, got.Units[1].ProviderBackup)
-	assert.Equal(t, []string{"k8s-loki", "k8s-velero"}, got.Components)
+	assert.Equal(t, []backupv1.ComponentVersion{{Name: "k8s-loki", Version: "3.3.2-1"}, {Name: "k8s-velero", Version: "10.0.1-1"}}, got.Components)
 }
 
 func TestCollect_FindsTheUnitBackupsOfALongBackupNameByTheTruncatedLabel(t *testing.T) {
