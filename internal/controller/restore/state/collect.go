@@ -89,7 +89,7 @@ func collectUnitState(unitBackups []velerov1.Backup) (RestoreState, error) {
 	fqdn, domain := systemOfGlobalConfigUnit(unitBackups)
 	result := RestoreState{
 		Kind:        KindUnits,
-		Coverage:    backupv1.BackupCoverage(unitBackups[0].Labels[backupv1.BackupCoverageLabelKey]),
+		Coverage:    backupv1.Coverage(unitBackups[0].Labels[backupv1.BackupCoverageLabelKey]),
 		BlueprintID: commonAnnotations[backupv1.BlueprintIDAnnotationKey],
 		FQDN:        fqdn,
 		Domain:      domain,

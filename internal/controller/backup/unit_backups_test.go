@@ -29,7 +29,7 @@ func TestDesiredUnitBackups(t *testing.T) {
 		assert.Equal(t, "ces", unitBackup.Labels["app"])
 		assert.Equal(t, "backup", unitBackup.Labels["k8s.cloudogu.com/part-of"])
 		assert.Equal(t, backup.Name, unitBackup.Labels[backupv1.BackupLabelKey])
-		assert.Equal(t, string(backupv1.BackupCoverageFull), unitBackup.Labels[backupv1.BackupCoverageLabelKey])
+		assert.Equal(t, string(backupv1.CoverageFull), unitBackup.Labels[backupv1.BackupCoverageLabelKey])
 		assert.Equal(t, `[{"type":"doguv2"},{"type":"dogu","name":"ldap"},{"type":"global-config"},{"type":"components"}]`, unitBackup.Annotations[backupv1.UnitsAnnotationKey])
 		assert.Equal(t, `[{"name":"cas","version":"7.0.0-1"}]`, unitBackup.Annotations[backupv1.InstalledDogusV2AnnotationKey])
 		assert.Equal(t, `[{"name":"ldap","version":"2.6.8-1"}]`, unitBackup.Annotations[backupv1.InstalledDogusV3AnnotationKey])

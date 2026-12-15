@@ -94,7 +94,7 @@ func TestCollect_Units(t *testing.T) {
 	assert.Equal(t, "redmine", got.Units[4].Name)
 	assert.Equal(t, &ProviderBackup{Name: "mybackup-dogu-redmine", Phase: velerov1.BackupPhaseCompleted}, got.Units[4].ProviderBackup)
 
-	assert.Equal(t, backupv1.BackupCoverageFull, got.Coverage)
+	assert.Equal(t, backupv1.CoverageFull, got.Coverage)
 	assert.Equal(t, "myBlueprint", got.BlueprintID)
 	assert.Equal(t, "ces.local", got.FQDN)
 	assert.Equal(t, "local", got.Domain)

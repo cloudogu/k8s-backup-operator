@@ -45,7 +45,7 @@ type RestoreState struct {
 	// Units are the units of the backup in restore order; a legacy backup has the single unit legacy.
 	Units []UnitBackup
 	// Coverage defines whether the backup contains the whole system.
-	Coverage backupv1.BackupCoverage
+	Coverage backupv1.Coverage
 	// BlueprintID contains the ID of the blueprint which was installed at the time of the backup.
 	BlueprintID string
 	// FQDN and Domain describe the system at the time of the backup. They are empty if the provider backup of the
@@ -116,11 +116,11 @@ func ComponentNames(components []backupv1.ComponentVersion) []string {
 
 // RestoreCoverage returns partial if the spec excludes or ignores parts of the backup, else full.
 // A legacy backup is always restored as a whole.
-func (s RestoreState) RestoreCoverage(spec backupv1.RestoreSpec) backupv1.BackupCoverage {
+func (s RestoreState) RestoreCoverage(spec backupv1.RestoreSpec) backupv1.Coverage {
 	if len(s.UnitsToRestore(spec)) < len(s.Units) || len(s.RestoredComponents(spec)) < len(s.Components) {
-		return backupv1.BackupCoveragePartial
+		return backupv1.CoveragePartial
 	}
-	return backupv1.BackupCoverageFull
+	return backupv1.CoverageFull
 }
 
 // InvalidExclusions describes each exclusion or option not matching the backup; empty if all match.

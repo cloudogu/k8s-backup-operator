@@ -27,20 +27,20 @@ func TestPopulateUnitStatus(t *testing.T) {
 		populateUnitStatus(status, "backup", backupState, allStartedUnitsForTest())
 
 		assert.Equal(t, &backupv1.BackupStatus{
-			BackupCoverage: backupv1.BackupCoverageFull,
+			BackupCoverage: backupv1.CoverageFull,
 			BlueprintID:    "blueprint-id",
 			GlobalConfig: &backupv1.GlobalConfigStatus{
-				UnitStatus: backupv1.UnitStatus{ProviderRef: &backupv1.ProviderRef{Name: "backup-global-config"}},
-				FQDN:       "ces.example.com",
-				Domain:     "example.com",
+				ProviderRef: &backupv1.ProviderRef{Name: "backup-global-config"},
+				FQDN:        "ces.example.com",
+				Domain:      "example.com",
 			},
 			V2Dogus: &backupv1.V2DogusUnitStatus{
-				UnitStatus: backupv1.UnitStatus{ProviderRef: &backupv1.ProviderRef{Name: "backup-doguv2"}},
-				Dogus:      []backupv1.DoguVersion{{Name: "cas", Version: "7.0.0-1"}},
+				ProviderRef: &backupv1.ProviderRef{Name: "backup-doguv2"},
+				Dogus:       []backupv1.DoguVersion{{Name: "cas", Version: "7.0.0-1"}},
 			},
 			Dogus: []backupv1.DoguUnitStatus{{
-				DoguVersion: backupv1.DoguVersion{Name: "ldap", Version: "2.6.8-1"},
-				UnitStatus:  backupv1.UnitStatus{ProviderRef: &backupv1.ProviderRef{Name: "backup-dogu-ldap"}},
+				Name: "ldap", Version: "2.6.8-1",
+				ProviderRef: &backupv1.ProviderRef{Name: "backup-dogu-ldap"},
 			}},
 			Components: &backupv1.ComponentsUnitStatus{
 				Components:  []backupv1.ComponentVersion{{Name: "k8s-loki", Version: "3.0.0-1"}},
@@ -86,13 +86,13 @@ func TestPopulateUnitStatus(t *testing.T) {
 			ProviderRef: &backupv1.ProviderRef{Name: "existing-ref"},
 		}
 		status := &backupv1.BackupStatus{
-			BackupCoverage: backupv1.BackupCoveragePartial,
+			BackupCoverage: backupv1.CoveragePartial,
 			BlueprintID:    "existing-blueprint",
 			GlobalConfig:   &backupv1.GlobalConfigStatus{UnitStatus: finished, FQDN: "old.example.com", Domain: "old.com"},
 			V2Dogus:        &backupv1.V2DogusUnitStatus{UnitStatus: finished, Dogus: []backupv1.DoguVersion{{Name: "redmine", Version: "5.0.0-1"}}},
 			Dogus: []backupv1.DoguUnitStatus{
-				{DoguVersion: backupv1.DoguVersion{Name: "other", Version: "1.0.0-1"}, UnitStatus: finished},
-				{DoguVersion: backupv1.DoguVersion{Name: "ldap", Version: "2.6.7-1"}, UnitStatus: finished},
+				{Name: "other", Version: "1.0.0-1", UnitStatus: finished},
+				{Name: "ldap", Version: "2.6.7-1", UnitStatus: finished},
 			},
 			Components: &backupv1.ComponentsUnitStatus{
 				Components: []backupv1.ComponentVersion{{Name: "k8s-loki", Version: "2.0.0-1"}},

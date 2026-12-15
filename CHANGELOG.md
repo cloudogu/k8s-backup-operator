@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [#211] Restore backup units one after another, each by its own Velero restore
   - [#216] Annotate the `ServiceAccountRequests` of restored dogus and components with
     `k8s.cloudogu.com/deletion-policy: keep-service-account` before the cleanup, so that their accounts are kept
+  - [#226] Write the status of the restored units with the metadata of the backup (dogu and component versions,
+    FQDN, domain, blueprint ID, backup coverage) and the new `status.restoreCoverage` to the restore
 
 ### Changed
 - [#174] (WIP) Create backups with backup units

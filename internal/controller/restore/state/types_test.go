@@ -123,14 +123,14 @@ func TestRestoreState_RestoreCoverage(t *testing.T) {
 		name  string
 		state RestoreState
 		spec  backupv1.RestoreSpec
-		want  backupv1.BackupCoverage
+		want  backupv1.Coverage
 	}{
-		{name: "all units", state: unitState(), want: backupv1.BackupCoverageFull},
-		{name: "ignored global-config", state: unitState(), spec: backupv1.RestoreSpec{Options: &backupv1.UnitOptions{IgnoreGlobalConfig: true}}, want: backupv1.BackupCoveragePartial},
-		{name: "ignored V2 dogus", state: unitState(), spec: backupv1.RestoreSpec{Options: &backupv1.UnitOptions{IgnoreV2Dogus: true}}, want: backupv1.BackupCoveragePartial},
-		{name: "excluded V3 dogu", state: unitState(), spec: backupv1.RestoreSpec{ExcludedDogus: []string{"redmine"}}, want: backupv1.BackupCoveragePartial},
-		{name: "a single excluded component keeps the components unit", state: unitState(), spec: backupv1.RestoreSpec{ExcludedComponents: []string{"k8s-loki"}}, want: backupv1.BackupCoveragePartial},
-		{name: "legacy backup", state: legacy, want: backupv1.BackupCoverageFull},
+		{name: "all units", state: unitState(), want: backupv1.CoverageFull},
+		{name: "ignored global-config", state: unitState(), spec: backupv1.RestoreSpec{Options: &backupv1.UnitOptions{IgnoreGlobalConfig: true}}, want: backupv1.CoveragePartial},
+		{name: "ignored V2 dogus", state: unitState(), spec: backupv1.RestoreSpec{Options: &backupv1.UnitOptions{IgnoreV2Dogus: true}}, want: backupv1.CoveragePartial},
+		{name: "excluded V3 dogu", state: unitState(), spec: backupv1.RestoreSpec{ExcludedDogus: []string{"redmine"}}, want: backupv1.CoveragePartial},
+		{name: "a single excluded component keeps the components unit", state: unitState(), spec: backupv1.RestoreSpec{ExcludedComponents: []string{"k8s-loki"}}, want: backupv1.CoveragePartial},
+		{name: "legacy backup", state: legacy, want: backupv1.CoverageFull},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

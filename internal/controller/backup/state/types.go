@@ -10,7 +10,7 @@ import (
 
 type BackupState struct {
 	Name             string
-	Coverage         backupv1.BackupCoverage
+	Coverage         backupv1.Coverage
 	BlueprintId      string
 	Units            []backupv1.UnitIdentifier
 	InstalledDogusV2 []backupv1.DoguVersion

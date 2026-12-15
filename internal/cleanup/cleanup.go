@@ -128,7 +128,7 @@ func newCleanupSelectors(restoreState state.RestoreState, spec backupv1.RestoreS
 		return legacyCleanupSelectors()
 	case state.KindUnits:
 		v2Dogus, v3Dogus := restoreState.RestoredDogus(spec)
-		return unitCleanupSelectors(slices.Concat(v2Dogus, v3Dogus), restoreState.RestoredComponents(spec))
+		return unitCleanupSelectors(state.DoguNames(slices.Concat(v2Dogus, v3Dogus)), state.ComponentNames(restoreState.RestoredComponents(spec)))
 	default:
 		return cleanupSelectors{}, fmt.Errorf("cannot clean up for a backup of kind %q", restoreState.Kind)
 	}

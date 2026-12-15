@@ -127,6 +127,32 @@ func TestAProviderRestoreThatIsAlreadyBeingDeletedDoesNotBlockTheTimeout(t *test
 	assertPersistedCondition(t, fixture.client, k8sv1.ConditionProviderSucceeded, metav1.ConditionFalse, ReasonProviderRestoreTimedOut)
 }
 
+func TestTheUndecidedUnitsFailAfterTheTimeout(t *testing.T) {
+	restore := withRestoreStartedAgo(startableRestore(), testRestoreTimeout)
+
+	recorderMock := newMockEventRecorder(t)
+	recorderMock.EXPECT().Eventf(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Maybe()
+	testClient := newTestClient(t, interceptor.Funcs{}, restore,
+		unitChildInPhase(restore, testGlobalConfigUnit, velerov1.RestorePhaseInProgress))
+	reconciler := newUnitRestoreReconciler(t, testClient, recorderMock, restore)
+
+	_, outcome := reconciler.ensureProviderCompletion(t.Context(), restore)
+
+	require.NoError(t, outcome.err)
+	assertPersistedCondition(t, testClient, k8sv1.ConditionProviderSucceeded, metav1.ConditionFalse, ReasonProviderRestoreTimedOut)
+	stored := &k8sv1.Restore{}
+	require.NoError(t, testClient.Get(t.Context(), client.ObjectKeyFromObject(restore), stored))
+	assert.Equal(t, k8sv1.UnitStatus{
+		State: k8sv1.UnitStateFailed, Reason: ReasonProviderRestoreTimedOut,
+		Message:     `The provider restore was aborted in phase "InProgress", because the restore timeout expired.`,
+		ProviderRef: &k8sv1.ProviderRef{Name: "test-restore-global-config"},
+	}, stored.Status.GlobalConfig.UnitStatus)
+	assert.Equal(t, k8sv1.UnitStatus{
+		State: k8sv1.UnitStateFailed, Reason: ReasonProviderRestoreTimedOut,
+		Message: "The provider restore was not started before the restore timeout expired.",
+	}, stored.Status.Dogus[0].UnitStatus)
+}
+
 func assertNoProviderRestoreLeft(t *testing.T, testClient client.Client) {
 	t.Helper()
 
