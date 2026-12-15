@@ -104,7 +104,7 @@ Do not set or manage this label manually.
 
 If a component uses a PVC that should be backed up and restored:
 
-1. Label the PVC with `k8s.cloudogu.com/backup-scope` and `k8s.cloudogu.com/component.name: component-a`.
-2. Label every workload that mounts this PVC with `k8s.cloudogu.com/component.name: component-a`.
+1. Label the PVC with `k8s.cloudogu.com/backup-scope`.
+2. If the PVC is created using a `volumeClaimTemplate` from a StatefulSet, you must also set `k8s.cloudogu.com/component.name: component-a` in the template.
 3. Do not set `k8s.cloudogu.com/restore-scaledown-replicas` yourself; it is written and removed by the operator during
    restore.
