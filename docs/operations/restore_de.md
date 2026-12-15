@@ -18,7 +18,7 @@ spec:
     ignoreV2Dogus: false # alle V2-Dogus nicht wiederherstellen
 ```
 
-Vor der Wiederherstellung löscht der Operator die Dogus und Component-Ressourcen, die wiederhergestellt werden.
+Vor der Wiederherstellung löscht der Operator die Dogus und Ressourcen von Component, die wiederhergestellt werden.
 Ausgeschlossene Dogus und Components bleiben unverändert. Bei einem Legacy-Backup ohne Units werden alle Dogus gelöscht
 (siehe [Ausschließen von Ressourcen](exclude_patterns_for_a_restore_de.md)).
 

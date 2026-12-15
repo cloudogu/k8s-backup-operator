@@ -18,7 +18,7 @@ spec:
     ignoreV2Dogus: false # do not restore any V2 dogu
 ```
 
-Before the restore, the operator deletes the dogus and component resources that are restored. Excluded dogus and
+Before the restore, the operator deletes the dogus and resources from components that are restored. Excluded dogus and
 components are left untouched. For a legacy backup without units, all dogus are deleted
 (see [Exclude resources](exclude_patterns_for_a_restore_en.md)).
 
