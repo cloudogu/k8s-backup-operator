@@ -42,6 +42,8 @@ The cleanup before a restore then deletes the producer, and the service-account-
 `ServiceAccountRequests` for this producer.
 Once the restore recreates the producer, the service-account-operator rotates the account and recreates the secrets with
 new credentials, so they match the new data.
+To keep the account itself, the operator annotates the `ServiceAccountRequests` of the restored dogus and components
+with `k8s.cloudogu.com/deletion-policy: keep-service-account` before the cleanup.
 
 ## Restore Behavior For Component Resources
 
@@ -52,17 +54,18 @@ Component resources are only deleted if their label `k8s.cloudogu.com/component.
 Dogus and components excluded via `excludedDogus`, `excludedComponents` or `options.ignoreV2Dogus` are left untouched.
 For a restore from a legacy backup, all Dogus and all resources with `k8s.cloudogu.com/backup-scope` are still deleted.
 
-If a workload mounts or otherwise uses one of those Component resources, it must be scaled down before the restore starts and scaled up again after the restore finishes. 
-To participate in this behavior, the workload must be labeled with `k8s.cloudogu.com/restore-scaledown-scope`.
-Otherwise, Pods may continue to access resources that are being deleted and recreated.
+Workloads that mount or otherwise use such a resource are scaled down before the restore and scaled up afterwards. The
+operator selects them by `k8s.cloudogu.com/component.name` (or `k8s.cloudogu.com/dogu.name`) of the restored components
+and V3 dogus. Workloads without this label are not scaled down.
 
 The restore flow is:
 
 1. Switch the system into maintenance mode.
-2. Scale down workloads marked for restore scaledown.
+2. Protect the `ServiceAccountRequests` of the restored dogus and components.
 3. Delete Dogus (including their PVCs) and Component resources that are part of the restore scope.
-4. Trigger the restore at the configured provider.
-5. Scale the previously scaled down workloads back up.
+4. Scale down the workloads of the restored dogus and components.
+5. Restore the units one after another at the provider.
+6. Scale the workloads back up.
 
 ## Labels
 
@@ -80,25 +83,15 @@ metadata:
     k8s.cloudogu.com/backup-scope: component-a
 ```
 
-### `k8s.cloudogu.com/restore-scaledown-scope`
+### `k8s.cloudogu.com/component.name`
 
-Use this label on workloads that mount or otherwise depend on resources labeled with `k8s.cloudogu.com/backup-scope`.
-The operator currently only checks whether this label exists. The concrete label value is not evaluated during scale-down or scale-up.
-
-Example:
+Assigns resources and workloads to a component. They are only deleted or scaled down if this component is restored.
 
 ```yaml
 metadata:
   labels:
-    k8s.cloudogu.com/restore-scaledown-scope: component-a
+    k8s.cloudogu.com/component.name: component-a
 ```
-
-This means:
-
-- resources with `k8s.cloudogu.com/backup-scope: component-a` are deleted and restored as part of that scope
-- workloads with `k8s.cloudogu.com/restore-scaledown-scope` are scaled down before the restore and scaled up afterwards
-
-In practice, the value can still be used for documentation and operational clarity, but it is not interpreted by the backup operator.
 
 ### `k8s.cloudogu.com/restore-scaledown-replicas`
 
@@ -111,8 +104,7 @@ Do not set or manage this label manually.
 
 If a component uses a PVC that should be backed up and restored:
 
-1. Label the PVC with `k8s.cloudogu.com/backup-scope: component-a`.
-2. Label every workload that mounts this PVC with `k8s.cloudogu.com/restore-scaledown-scope: component-a`.
-3. Do not set `k8s.cloudogu.com/restore-scaledown-replicas` yourself; it is written and removed by the operator during restore.
-
-The example uses the same value on both labels for readability, but the current implementation only requires the presence of `k8s.cloudogu.com/restore-scaledown-scope`.
+1. Label the PVC with `k8s.cloudogu.com/backup-scope`.
+2. If the PVC is created using a `volumeClaimTemplate` from a StatefulSet, you must also set `k8s.cloudogu.com/component.name: component-a` in the template.
+3. Do not set `k8s.cloudogu.com/restore-scaledown-replicas` yourself; it is written and removed by the operator during
+   restore.

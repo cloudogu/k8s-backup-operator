@@ -9,7 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [#174] (WIP) Create backups with backup units
   - [#181] Backup state collector
   - [#192] Fail backups whose excluded dogus or components are not installed (or are v2 dogus)
-  - Back up and clean up `ServiceAccountProducers` of components with the label `k8s.cloudogu.com/backup-scope` in the misc unit
+  - Back up and clean up `ServiceAccountProducers` of components with the label `k8s.cloudogu.com/backup-scope` in the components unit
+  - [#211] Restore backup units one after another, each by its own Velero restore
+  - [#216] Annotate the `ServiceAccountRequests` of restored dogus and components with
+    `k8s.cloudogu.com/deletion-policy: keep-service-account` before the cleanup, so that their accounts are kept
 
 ### Changed
 - [#174] (WIP) Create backups with backup units
@@ -25,7 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [#188] Check unit backups too when deleting orphaned cloudogu backups.
   - [#193] Wait for unit backups to be completed and write status & conditions
   - [#206] Collect the restore state before the cleanup and only clean up the dogus and components that are restored.
+  - [#209] **Breaking:** Scale down only the workloads of the restored dogus and components, selected by
+    `k8s.cloudogu.com/dogu.name` and `k8s.cloudogu.com/component.name`. The label
+    `k8s.cloudogu.com/restore-scaledown-scope` has no effect anymore.
   - [#215] Wait for restore completion with units.
+  - [#219] Delete the Velero restores of all units when a restore is deleted.
   - [#221] Scale the workloads up and deactivate the maintenance mode even if a provider restore failed, so that the
     system is accessible for an analysis. The restore fails afterward.
   - [#221] Limit a restore to `RESTORE_TIMEOUT_MINUTES` (chart value `restore.timeoutMinutes`, default: 60), measured
