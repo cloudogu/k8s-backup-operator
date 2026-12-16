@@ -14,7 +14,7 @@ import (
 )
 
 // unitsStatusUpdate writes the status of the restored units, the metadata of the restored backup and the coverage
-// of the restore. A legacy backup has no metadata, so only the coverage of the restore is set.
+// of the restore. A legacy backup has only the coverage and the blueprint ID as metadata.
 func unitsStatusUpdate(restoreState state.RestoreState, restore *k8sv1.Restore, children map[string]*velerov1.Restore, timedOut bool) statusUpdate {
 	unitsStatus := restoreUnitsStatus(restoreState, restore.Spec, restore.Name, children, timedOut)
 	restoreCoverage := restoreState.RestoreCoverage(restore.Spec)

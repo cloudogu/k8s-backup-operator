@@ -204,13 +204,20 @@ func TestUnitsStatusUpdate(t *testing.T) {
 		assert.Len(t, status.Units(), 4)
 	})
 
-	t.Run("writes only the coverage of the restore for a legacy backup", func(t *testing.T) {
-		legacy := state.RestoreState{Kind: state.KindLegacy, Units: []state.UnitBackup{{UnitIdentifier: testLegacyUnit}}}
+	t.Run("writes the coverages and the blueprint ID but no units for a legacy backup", func(t *testing.T) {
+		legacy := state.RestoreState{
+			Kind: state.KindLegacy, Coverage: k8sv1.CoverageFull, BlueprintID: "blueprint-1",
+			Units: []state.UnitBackup{{UnitIdentifier: testLegacyUnit}},
+		}
 		restore := &k8sv1.Restore{Name: testRestore, Spec: k8sv1.RestoreSpec{BackupName: testBackup}}
 		status := k8sv1.RestoreStatus{}
 
 		unitsStatusUpdate(legacy, restore, nil, false)(&status)
 
-		assert.Equal(t, k8sv1.RestoreStatus{RestoreCoverage: k8sv1.CoverageFull}, status)
+		assert.Equal(t, k8sv1.RestoreStatus{
+			RestoreCoverage: k8sv1.CoverageFull,
+			BackupCoverage:  k8sv1.CoverageFull,
+			BlueprintID:     "blueprint-1",
+		}, status)
 	})
 }

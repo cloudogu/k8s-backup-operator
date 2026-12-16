@@ -45,19 +45,41 @@ func TestCollect_NotFound(t *testing.T) {
 }
 
 func TestCollect_Legacy(t *testing.T) {
-	legacyBackup := veleroBackup(testBackupName, velerov1.BackupPhasePartiallyFailed, map[string]string{"app": "ces"}, nil)
-
-	restore := &backupv1.Restore{
-		Name: testRestoreName, Namespace: testNamespace,
-		Spec: backupv1.RestoreSpec{BackupName: testBackupName},
+	tests := []struct {
+		name            string
+		annotations     map[string]string
+		wantBlueprintID string
+	}{
+		{
+			name:            "with blueprint ID",
+			annotations:     map[string]string{"backup.cloudogu.com/blueprintId": "blueprint-1"},
+			wantBlueprintID: "blueprint-1",
+		},
+		{
+			name:            "without blueprint ID",
+			annotations:     nil,
+			wantBlueprintID: "",
+		},
 	}
-	got, err := NewCollector(fakeClientBuilder(t, []client.Object{legacyBackup}...).Build()).Collect(t.Context(), restore)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			legacyBackup := veleroBackup(testBackupName, velerov1.BackupPhasePartiallyFailed, map[string]string{"app": "ces"}, tt.annotations)
 
-	require.NoError(t, err)
-	assert.Equal(t, KindLegacy, got.Kind)
-	assert.Len(t, got.Units, 1)
-	assert.Equal(t, UnitTypeLegacy, got.Units[0].Type)
-	assert.Equal(t, &ProviderBackup{Name: testBackupName, Phase: velerov1.BackupPhasePartiallyFailed}, got.Units[0].ProviderBackup)
+			restore := &backupv1.Restore{
+				Name: testRestoreName, Namespace: testNamespace,
+				Spec: backupv1.RestoreSpec{BackupName: testBackupName},
+			}
+			got, err := NewCollector(fakeClientBuilder(t, []client.Object{legacyBackup}...).Build()).Collect(t.Context(), restore)
+
+			require.NoError(t, err)
+			assert.Equal(t, KindLegacy, got.Kind)
+			assert.Equal(t, backupv1.CoverageFull, got.Coverage)
+			assert.Equal(t, tt.wantBlueprintID, got.BlueprintID)
+			assert.Len(t, got.Units, 1)
+			assert.Equal(t, UnitTypeLegacy, got.Units[0].Type)
+			assert.Equal(t, &ProviderBackup{Name: testBackupName, Phase: velerov1.BackupPhasePartiallyFailed}, got.Units[0].ProviderBackup)
+		})
+	}
 }
 
 func TestCollect_Units(t *testing.T) {

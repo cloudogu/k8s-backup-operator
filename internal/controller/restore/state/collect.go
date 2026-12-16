@@ -31,8 +31,10 @@ func (c *RestoreStateCollector) Collect(ctx context.Context, restore *backupv1.R
 	}
 	if legacyBackup != nil {
 		return RestoreState{
-			Kind:  KindLegacy,
-			Units: []UnitBackup{{Type: UnitTypeLegacy, ProviderBackup: toProviderBackup(legacyBackup)}},
+			Kind:        KindLegacy,
+			Coverage:    backupv1.CoverageFull,
+			BlueprintID: legacyBackup.Annotations[backupv1.BlueprintIDAnnotationKey],
+			Units:       []UnitBackup{{Type: UnitTypeLegacy, ProviderBackup: toProviderBackup(legacyBackup)}},
 		}, nil
 	}
 
