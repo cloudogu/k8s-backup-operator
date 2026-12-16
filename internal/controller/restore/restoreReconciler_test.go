@@ -62,7 +62,7 @@ func Test_restoreReconciler_Reconcile(t *testing.T) {
 	})
 
 	t.Run("ignore tests", func(t *testing.T) {
-		t.Run("should migrate the legacy status of a failed restore once and then ignore it", func(t *testing.T) {
+		t.Run("should migrate the legacy missing status of a failed restore once and then ignore it", func(t *testing.T) {
 			// given
 			request := ctrl.Request{Name: testRestore}
 			restore := &v1.Restore{
@@ -91,12 +91,16 @@ func Test_restoreReconciler_Reconcile(t *testing.T) {
 			request := ctrl.Request{Name: testRestore}
 			restore := &v1.Restore{
 				Name:      testRestore,
-				Namespace: testNamespace, Status: v1.RestoreStatus{Status: v1.RestoreStatusCompleted, Conditions: []metav1.Condition{{
-					Type:               v1.ConditionSucceeded,
-					Status:             metav1.ConditionTrue,
-					Reason:             ReasonRestoreCompleted,
-					LastTransitionTime: metav1.Now(),
-				}}}}
+				Namespace: testNamespace, Status: v1.RestoreStatus{
+					Status:          v1.RestoreStatusCompleted,
+					RestoreCoverage: v1.CoverageFull,
+					BackupCoverage:  v1.CoverageFull,
+					Conditions: []metav1.Condition{{
+						Type:               v1.ConditionSucceeded,
+						Status:             metav1.ConditionTrue,
+						Reason:             ReasonRestoreCompleted,
+						LastTransitionTime: metav1.Now(),
+					}}}}
 
 			writes := &clientWrites{}
 			sut := &restoreReconciler{

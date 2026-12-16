@@ -5,19 +5,21 @@ import (
 	"fmt"
 
 	k8sv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/cloudogu/k8s-backup-operator/internal/controller/restore/state"
 	"github.com/cloudogu/k8s-backup-operator/internal/logging"
 )
 
-// ensureLegacyRestoreStatus writes the coverages and the blueprint ID to a terminal Restore that an older operator
-// created, because such a Restore never runs the workflow that writes them. The older operator only restored legacy
-// backups as a whole, so both coverages are full even if the backup no longer exists; only the blueprint ID needs
-// the backup. A Restore whose backup name now belongs to unit backups is left alone, because their metadata does
-// not describe what was restored. A written restore coverage marks the Restore as done, so the backup is read only
-// once.
+// ensureLegacyRestoreStatus writes the coverages and the blueprint ID to a terminal Restore that has none, because
+// an older operator never wrote them. The older operator only restored legacy backups as a whole, so both coverages
+// are full even if the backup no longer exists; only the blueprint ID needs the backup. A Restore that failed before
+// its preparation completed restored nothing and is left alone, as is a Restore whose backup name now belongs to
+// unit backups, because their metadata does not describe what was restored. Written coverages mark the Restore as
+// done, so the backup is read only once.
 func (r *restoreReconciler) ensureLegacyRestoreStatus(ctx context.Context, restore *k8sv1.Restore) (*k8sv1.Restore, stageOutcome) {
-	if !isCreatedByOlderOperator(restore) || restore.Status.RestoreCoverage != "" {
+	if hasCoverages(restore) || failedBeforePreparation(restore) {
 		return restore, next()
 	}
 
@@ -45,11 +47,16 @@ func (r *restoreReconciler) ensureLegacyRestoreStatus(ctx context.Context, resto
 	return updated, next()
 }
 
-// isCreatedByOlderOperator reports whether the Succeeded condition was migrated from the deprecated status, which
-// only a Restore created by an older operator carries.
-func isCreatedByOlderOperator(restore *k8sv1.Restore) bool {
-	condition := findSuccessfulCondition(restore)
-	return condition != nil && condition.Reason == ReasonMigratedFromLegacyStatus
+// hasCoverages reports whether the coverages of the Restore were already written.
+func hasCoverages(restore *k8sv1.Restore) bool {
+	return restore.Status.RestoreCoverage != "" && restore.Status.BackupCoverage != ""
+}
+
+// failedBeforePreparation reports whether the workflow ended before its preparation completed, so nothing was
+// restored. A Restore created before conditions existed carries no Prepared condition and is not affected.
+func failedBeforePreparation(restore *k8sv1.Restore) bool {
+	prepared := meta.FindStatusCondition(restore.Status.Conditions, k8sv1.ConditionPrepared)
+	return prepared != nil && prepared.Status != metav1.ConditionTrue
 }
 
 // legacyRestoreStatusUpdate writes the metadata of a legacy backup; a legacy backup is always restored as a whole.

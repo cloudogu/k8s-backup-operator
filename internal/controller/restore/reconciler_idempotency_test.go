@@ -28,7 +28,9 @@ func newReadyRestore() *backupv1.Restore {
 	restore.Finalizers = []string{backupv1.RestoreFinalizer}
 	restore.Labels = restoreLabels()
 	restore.Status = backupv1.RestoreStatus{
-		Status: backupv1.RestoreStatusCompleted,
+		Status:          backupv1.RestoreStatusCompleted,
+		BackupCoverage:  backupv1.CoverageFull,
+		RestoreCoverage: backupv1.CoverageFull,
 		Conditions: []metav1.Condition{{
 			Type:               backupv1.ConditionSucceeded,
 			Status:             metav1.ConditionTrue,

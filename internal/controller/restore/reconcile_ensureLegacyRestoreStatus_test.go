@@ -15,8 +15,7 @@ import (
 	"github.com/cloudogu/k8s-backup-operator/internal/controller/restore/state"
 )
 
-// restoreOfOlderOperator returns a terminal Restore whose Succeeded condition was migrated from the deprecated
-// status of an older operator.
+// restoreOfOlderOperator returns a terminal Restore of an older operator that wrote no coverages.
 func restoreOfOlderOperator() *k8sv1.Restore {
 	restore := newParentRestore()
 	restore.Status = k8sv1.RestoreStatus{
@@ -24,7 +23,6 @@ func restoreOfOlderOperator() *k8sv1.Restore {
 		Conditions: []metav1.Condition{{
 			Type:               k8sv1.ConditionSucceeded,
 			Status:             metav1.ConditionTrue,
-			Reason:             ReasonMigratedFromLegacyStatus,
 			LastTransitionTime: metav1.Now(),
 		}},
 	}
@@ -71,6 +69,52 @@ func TestEnsureLegacyRestoreStatus(t *testing.T) {
 		assert.Empty(t, status.BlueprintID)
 	})
 
+	t.Run("writes the coverages of a restore that an operator with workflow conditions completed", func(t *testing.T) {
+		restore := newParentRestore()
+		restore.Status = k8sv1.RestoreStatus{Conditions: []metav1.Condition{
+			{Type: k8sv1.ConditionSucceeded, Status: metav1.ConditionTrue, Reason: ReasonRestoreCompleted, LastTransitionTime: metav1.Now()},
+			{Type: k8sv1.ConditionPrepared, Status: metav1.ConditionTrue, Reason: ReasonPreparationCompleted, LastTransitionTime: metav1.Now()},
+		}}
+		testClient := newTestClient(t, interceptor.Funcs{}, restore, usableSourceBackup())
+		reconciler := &restoreReconciler{k8sClient: testClient, stateCollector: state.NewCollector(testClient)}
+
+		_, outcome := reconciler.ensureLegacyRestoreStatus(t.Context(), restore)
+
+		assert.Equal(t, next(), outcome)
+		status := storedRestoreStatus(t, testClient)
+		assert.Equal(t, k8sv1.CoverageFull, status.RestoreCoverage)
+		assert.Equal(t, k8sv1.CoverageFull, status.BackupCoverage)
+	})
+
+	t.Run("writes the coverages if only one coverage was written", func(t *testing.T) {
+		restore := restoreOfOlderOperator()
+		restore.Status.RestoreCoverage = k8sv1.CoverageFull
+		testClient := newTestClient(t, interceptor.Funcs{}, restore)
+		reconciler := &restoreReconciler{k8sClient: testClient, stateCollector: state.NewCollector(testClient)}
+
+		_, outcome := reconciler.ensureLegacyRestoreStatus(t.Context(), restore)
+
+		assert.Equal(t, next(), outcome)
+		assert.Equal(t, k8sv1.CoverageFull, storedRestoreStatus(t, testClient).BackupCoverage)
+	})
+
+	for _, prepared := range []metav1.ConditionStatus{metav1.ConditionFalse, metav1.ConditionUnknown} {
+		t.Run("skips a restore that failed before its preparation completed with prepared "+string(prepared), func(t *testing.T) {
+			restore := newParentRestore()
+			restore.Status.Conditions = []metav1.Condition{
+				{Type: k8sv1.ConditionSucceeded, Status: metav1.ConditionFalse, Reason: ReasonSourceBackupNotFound},
+				{Type: k8sv1.ConditionPrepared, Status: prepared, Reason: ReasonSourceBackupNotFound},
+			}
+			// the mock fails the test if the backup is collected
+			reconciler := &restoreReconciler{stateCollector: newMockStateCollector(t)}
+
+			actual, outcome := reconciler.ensureLegacyRestoreStatus(t.Context(), restore)
+
+			assert.Equal(t, next(), outcome)
+			assert.Same(t, restore, actual)
+		})
+	}
+
 	t.Run("does not write the metadata of unit backups that now carry the backup name", func(t *testing.T) {
 		restore := restoreOfOlderOperator()
 		writes := &clientWrites{}
@@ -87,11 +131,13 @@ func TestEnsureLegacyRestoreStatus(t *testing.T) {
 		assert.Equal(t, 0, writes.total())
 	})
 
-	t.Run("skips a restore of this operator", func(t *testing.T) {
+	t.Run("skips a restore whose coverages were written by this workflow", func(t *testing.T) {
 		restore := newParentRestore()
 		restore.Status.Conditions = []metav1.Condition{{
 			Type: k8sv1.ConditionSucceeded, Status: metav1.ConditionFalse, Reason: ReasonProviderRestoreFailed,
 		}}
+		restore.Status.RestoreCoverage = k8sv1.CoverageFull
+		restore.Status.BackupCoverage = k8sv1.CoverageFull
 		// the mock fails the test if the backup is collected
 		reconciler := &restoreReconciler{stateCollector: newMockStateCollector(t)}
 
@@ -104,6 +150,7 @@ func TestEnsureLegacyRestoreStatus(t *testing.T) {
 	t.Run("skips a legacy restore whose status was already written", func(t *testing.T) {
 		restore := restoreOfOlderOperator()
 		restore.Status.RestoreCoverage = k8sv1.CoverageFull
+		restore.Status.BackupCoverage = k8sv1.CoverageFull
 		// the mock fails the test if the backup is collected
 		reconciler := &restoreReconciler{stateCollector: newMockStateCollector(t)}
 
