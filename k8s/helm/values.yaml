@@ -29,7 +29,7 @@ initContainer:
   image:
     registry: docker.io
     repository: alpine/kubectl
-    tag: 1.37.0
+    tag: 1.37.4
 metrics:
   serviceMonitor:
     enabled: false
