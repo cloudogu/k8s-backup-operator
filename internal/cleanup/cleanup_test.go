@@ -51,9 +51,9 @@ func TestDefaultCleanupManager_Cleanup(t *testing.T) {
 	}
 	units := state.RestoreState{
 		Kind:       state.KindUnits,
-		V2Dogus:    []string{"cas", "unlabeled"},
-		V3Dogus:    []string{"postfix", "redmine"},
-		Components: []string{"k8s-loki", "k8s-velero"},
+		V2Dogus:    []backupv1.DoguVersion{{Name: "cas"}, {Name: "unlabeled"}},
+		V3Dogus:    []backupv1.DoguVersion{{Name: "postfix"}, {Name: "redmine"}},
+		Components: []backupv1.ComponentVersion{{Name: "k8s-loki"}, {Name: "k8s-velero"}},
 	}
 
 	tests := []struct {
@@ -152,7 +152,7 @@ func TestDefaultCleanupManager_Cleanup(t *testing.T) {
 }
 
 func TestDefaultCleanupManager_Cleanup_errors(t *testing.T) {
-	restoreState := state.RestoreState{Kind: state.KindUnits, V3Dogus: []string{"cas"}, Components: []string{"k8s-velero"}}
+	restoreState := state.RestoreState{Kind: state.KindUnits, V3Dogus: []backupv1.DoguVersion{{Name: "cas"}}, Components: []backupv1.ComponentVersion{{Name: "k8s-velero"}}}
 	failListOf := func(kind string) interceptor.Funcs {
 		return interceptor.Funcs{
 			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {

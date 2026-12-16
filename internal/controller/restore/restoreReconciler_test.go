@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudogu/k8s-backup-operator/internal/controller/restore/state"
 	"github.com/cloudogu/k8s-backup-operator/internal/provider/velero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -61,7 +62,7 @@ func Test_restoreReconciler_Reconcile(t *testing.T) {
 	})
 
 	t.Run("ignore tests", func(t *testing.T) {
-		t.Run("should migrate the legacy status of a failed restore once and then ignore it", func(t *testing.T) {
+		t.Run("should migrate the legacy missing status of a failed restore once and then ignore it", func(t *testing.T) {
 			// given
 			request := ctrl.Request{Name: testRestore}
 			restore := &v1.Restore{
@@ -70,7 +71,7 @@ func Test_restoreReconciler_Reconcile(t *testing.T) {
 
 			writes := &clientWrites{}
 			testClient := newTestClient(t, writes.interceptor(), restore)
-			sut := &restoreReconciler{namespace: testNamespace, k8sClient: testClient}
+			sut := &restoreReconciler{namespace: testNamespace, k8sClient: testClient, stateCollector: state.NewCollector(testClient)}
 
 			// when
 			actual, err := sut.Reconcile(t.Context(), request)
@@ -78,7 +79,7 @@ func Test_restoreReconciler_Reconcile(t *testing.T) {
 			// then
 			require.NoError(t, err)
 			assert.Equal(t, ctrl.Result{}, actual)
-			assert.Equal(t, 1, writes.parent.statusUpdates)
+			assert.Equal(t, 2, writes.parent.statusUpdates, "the migrated condition and the status of the legacy restore")
 			assertSuccessfulCondition(t, testClient, testRestore, metav1.ConditionFalse, ReasonMigratedFromLegacyStatus)
 
 			stored := &v1.Restore{}
@@ -90,12 +91,16 @@ func Test_restoreReconciler_Reconcile(t *testing.T) {
 			request := ctrl.Request{Name: testRestore}
 			restore := &v1.Restore{
 				Name:      testRestore,
-				Namespace: testNamespace, Status: v1.RestoreStatus{Status: v1.RestoreStatusCompleted, Conditions: []metav1.Condition{{
-					Type:               v1.ConditionSucceeded,
-					Status:             metav1.ConditionTrue,
-					Reason:             ReasonRestoreCompleted,
-					LastTransitionTime: metav1.Now(),
-				}}}}
+				Namespace: testNamespace, Status: v1.RestoreStatus{
+					Status:          v1.RestoreStatusCompleted,
+					RestoreCoverage: v1.CoverageFull,
+					BackupCoverage:  v1.CoverageFull,
+					Conditions: []metav1.Condition{{
+						Type:               v1.ConditionSucceeded,
+						Status:             metav1.ConditionTrue,
+						Reason:             ReasonRestoreCompleted,
+						LastTransitionTime: metav1.Now(),
+					}}}}
 
 			writes := &clientWrites{}
 			sut := &restoreReconciler{

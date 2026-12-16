@@ -31,8 +31,10 @@ func (c *RestoreStateCollector) Collect(ctx context.Context, restore *backupv1.R
 	}
 	if legacyBackup != nil {
 		return RestoreState{
-			Kind:  KindLegacy,
-			Units: []UnitBackup{{Type: UnitTypeLegacy, ProviderBackup: toProviderBackup(legacyBackup)}},
+			Kind:        KindLegacy,
+			Coverage:    backupv1.CoverageFull,
+			BlueprintID: legacyBackup.Annotations[backupv1.BlueprintIDAnnotationKey],
+			Units:       []UnitBackup{{Type: UnitTypeLegacy, ProviderBackup: toProviderBackup(legacyBackup)}},
 		}, nil
 	}
 
@@ -81,30 +83,32 @@ func collectUnitState(unitBackups []velerov1.Backup) (RestoreState, error) {
 		return RestoreState{}, fmt.Errorf("get V3 dogus: %w", err)
 	}
 
-	result := RestoreState{Kind: KindUnits}
+	components, err := collectComponents(unitBackups)
+	if err != nil {
+		return RestoreState{}, fmt.Errorf("get components: %w", err)
+	}
+
+	fqdn, domain := systemOfGlobalConfigUnit(unitBackups)
+	result := RestoreState{
+		Kind:        KindUnits,
+		Coverage:    backupv1.Coverage(unitBackups[0].Labels[backupv1.BackupCoverageLabelKey]),
+		BlueprintID: commonAnnotations[backupv1.BlueprintIDAnnotationKey],
+		FQDN:        fqdn,
+		Domain:      domain,
+		V2Dogus:     v2Dogus,
+		V3Dogus:     v3Dogus,
+		Components:  components,
+	}
 	slices.SortFunc(unitIDs, compareUnitsByTypeThenName)
 	for _, unitID := range unitIDs {
 		result.Units = append(result.Units, UnitBackup{UnitIdentifier: unitID, ProviderBackup: findUnitBackup(unitBackups, unitID)})
 	}
 
-	for _, dogu := range v2Dogus {
-		result.V2Dogus = append(result.V2Dogus, dogu.Name)
-	}
-
-	for _, dogu := range v3Dogus {
-		result.V3Dogus = append(result.V3Dogus, dogu.Name)
-	}
-
-	result.Components, err = componentNames(unitBackups)
-	if err != nil {
-		return RestoreState{}, fmt.Errorf("get components: %w", err)
-	}
-
 	return result, nil
 }
 
-// componentNames returns the components of the first unit backup that carries the components annotation.
-func componentNames(unitBackups []velerov1.Backup) ([]string, error) {
+// collectComponents returns the components of the first unit backup that carries the components annotation.
+func collectComponents(unitBackups []velerov1.Backup) ([]backupv1.ComponentVersion, error) {
 	index := slices.IndexFunc(unitBackups, func(unitBackup velerov1.Backup) bool {
 		_, ok := unitBackup.Annotations[backupv1.ComponentsAnnotationKey]
 		return ok
@@ -112,16 +116,18 @@ func componentNames(unitBackups []velerov1.Backup) ([]string, error) {
 	if index < 0 {
 		return nil, nil
 	}
-	components, err := unmarshalAnnotation[[]backupv1.ComponentVersion](unitBackups[index].Annotations, backupv1.ComponentsAnnotationKey)
-	if err != nil {
-		return nil, err
-	}
+	return unmarshalAnnotation[[]backupv1.ComponentVersion](unitBackups[index].Annotations, backupv1.ComponentsAnnotationKey)
+}
 
-	var names []string
-	for _, component := range components {
-		names = append(names, component.Name)
+// systemOfGlobalConfigUnit returns the FQDN and domain annotated on the provider backup of the global-config
+// unit; both are empty if it is missing.
+func systemOfGlobalConfigUnit(unitBackups []velerov1.Backup) (fqdn, domain string) {
+	for _, backup := range unitBackups {
+		if backup.Labels[backupv1.BackupTypeLabelKey] == string(backupv1.UnitTypeGlobalConfig) {
+			return backup.Annotations[backupv1.FQDNAnnotationKey], backup.Annotations[backupv1.DomainAnnotationKey]
+		}
 	}
-	return names, nil
+	return "", ""
 }
 
 // unmarshalAnnotation returns the zero value if the annotation is absent.

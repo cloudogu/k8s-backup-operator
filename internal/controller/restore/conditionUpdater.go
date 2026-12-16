@@ -43,7 +43,17 @@ func newConditionUpdater(client restoreStatusClient) *conditionUpdater {
 // setConditions applies the given conditions to the Restore status, writes the deprecated
 // scalar status for consumers that have not migrated yet, and persists the result.
 func (u *conditionUpdater) setConditions(ctx context.Context, restore *k8sv1.Restore, conditions ...metav1.Condition) (*k8sv1.Restore, error) {
-	result, err := u.persistConditions(ctx, restore, conditions)
+	return u.updateStatus(ctx, restore, nil, conditions...)
+}
+
+// statusUpdate changes further fields of the Restore status. It is applied again on a conflict, so it must only
+// depend on its own inputs.
+type statusUpdate func(status *k8sv1.RestoreStatus)
+
+// updateStatus applies the given conditions and the status update to the Restore status and persists both in one
+// write. A nil status update only applies the conditions.
+func (u *conditionUpdater) updateStatus(ctx context.Context, restore *k8sv1.Restore, update statusUpdate, conditions ...metav1.Condition) (*k8sv1.Restore, error) {
+	result, err := u.persistConditions(ctx, restore, update, conditions)
 	if err != nil {
 		return restore, fmt.Errorf("failed to update status of restore %q: %w", restore.Name, err)
 	}
@@ -55,12 +65,13 @@ func (u *conditionUpdater) setConditions(ctx context.Context, restore *k8sv1.Res
 func (u *conditionUpdater) persistConditions(
 	ctx context.Context,
 	restore *k8sv1.Restore,
+	update statusUpdate,
 	conditions []metav1.Condition,
 ) (conditionUpdateResult, error) {
 	current := restore
 	result := conditionUpdateResult{restore: restore}
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		updated, updateErr := u.tryPersistConditions(ctx, current, conditions)
+		updated, updateErr := u.tryPersistConditions(ctx, current, update, conditions)
 		if apierrors.IsConflict(updateErr) {
 			refreshed := &k8sv1.Restore{}
 			if getErr := u.client.Get(ctx, client.ObjectKeyFromObject(restore), refreshed); getErr != nil {
@@ -82,10 +93,14 @@ func (u *conditionUpdater) persistConditions(
 func (u *conditionUpdater) tryPersistConditions(
 	ctx context.Context,
 	current *k8sv1.Restore,
+	update statusUpdate,
 	conditions []metav1.Condition,
 ) (conditionUpdateResult, error) {
 	desired := current.DeepCopy()
 	transitions := applyConditions(desired, conditions)
+	if update != nil {
+		update(&desired.Status)
+	}
 	legacyStatusChanged := current.Status.Status != desired.Status.Status
 
 	if apiequality.Semantic.DeepEqual(current.Status, desired.Status) {

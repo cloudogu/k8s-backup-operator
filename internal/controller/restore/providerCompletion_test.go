@@ -312,6 +312,8 @@ func TestTheProviderRestoresOfAllUnitsAreAggregated(t *testing.T) {
 			require.NoError(t, testClient.Get(t.Context(), client.ObjectKeyFromObject(restore), stored))
 			assert.Equal(t, test.wantMessage, meta.FindStatusCondition(stored.Status.Conditions, k8sv1.ConditionProviderSucceeded).Message)
 			assert.False(t, isTerminal(stored), "only a failure is terminal")
+			assert.Len(t, stored.Status.Units(), 2, "the progress of every unit is persisted together with the condition")
+			assert.Equal(t, k8sv1.CoverageFull, stored.Status.RestoreCoverage)
 		})
 	}
 }
@@ -336,4 +338,44 @@ func TestAFailedUnitIsReportedOnceAllUnitsTerminated(t *testing.T) {
 	stored := &k8sv1.Restore{}
 	require.NoError(t, testClient.Get(t.Context(), client.ObjectKeyFromObject(restore), stored))
 	assert.Equal(t, wantMessage, meta.FindStatusCondition(stored.Status.Conditions, k8sv1.ConditionProviderSucceeded).Message)
+
+	assert.Equal(t, k8sv1.UnitStateFailed, stored.Status.GlobalConfig.State)
+	assert.Equal(t, ReasonProviderRestoreFailed, stored.Status.GlobalConfig.Reason)
+	assert.Equal(t, &k8sv1.ProviderRef{Name: "test-restore-global-config"}, stored.Status.GlobalConfig.ProviderRef)
+	assert.Equal(t, []k8sv1.DoguUnitStatus{{
+		Name:  "ldap",
+		State: k8sv1.UnitStateSucceeded, Reason: ReasonProviderRestoreCompleted,
+		Message: "The provider restore completed successfully.", ProviderRef: &k8sv1.ProviderRef{Name: "test-restore-dogu-ldap"},
+	}}, stored.Status.Dogus)
+}
+
+func TestTheUnitsAreDescribedWithTheMetadataOfTheBackup(t *testing.T) {
+	restore := startableRestore()
+	restore.Spec.ExcludedDogus = []string{"redmine"}
+
+	recorderMock := newMockEventRecorder(t)
+	recorderMock.EXPECT().Eventf(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Maybe()
+	testClient := newTestClient(t, interceptor.Funcs{}, restore,
+		unitChildInPhase(restore, k8sv1.UnitIdentifier{Type: k8sv1.UnitTypeGlobalConfig}, velerov1.RestorePhaseCompleted),
+		unitChildInPhase(restore, k8sv1.UnitIdentifier{Type: k8sv1.UnitTypeComponents}, velerov1.RestorePhaseInProgress))
+	collectorMock := newMockStateCollector(t)
+	collectorMock.EXPECT().Collect(t.Context(), restore).Return(restoreStateWithMetadata(), nil)
+	reconciler := NewRestoreReconciler(testClient, recorderMock, testNamespace, nil, nil, nil, requeueAfterTest, testBackupStorage, testProviderDeployment, testRestoreTimeout)
+	reconciler.stateCollector = collectorMock
+
+	_, outcome := reconciler.ensureProviderCompletion(t.Context(), restore)
+
+	require.NoError(t, outcome.err)
+	stored := &k8sv1.Restore{}
+	require.NoError(t, testClient.Get(t.Context(), client.ObjectKeyFromObject(restore), stored))
+	assert.Equal(t, k8sv1.CoveragePartial, stored.Status.RestoreCoverage)
+	assert.Equal(t, k8sv1.CoverageFull, stored.Status.BackupCoverage)
+	assert.Equal(t, "blueprint-1", stored.Status.BlueprintID)
+	assert.Equal(t, "ces.example.com", stored.Status.GlobalConfig.FQDN)
+	assert.Equal(t, k8sv1.UnitStateSucceeded, stored.Status.GlobalConfig.State)
+	assert.Equal(t, ReasonProviderRestoreRunning, stored.Status.Components.Reason)
+	assert.Equal(t, []k8sv1.DoguVersion{{Name: "cockpit", Version: "1.0.0-1"}}, stored.Status.V2Dogus.Dogus)
+	assert.Equal(t, ReasonProviderRestorePending, stored.Status.V2Dogus.Reason)
+	assert.Equal(t, []k8sv1.DoguVersion{{Name: "ldap", Version: "2.6.8-1"}}, []k8sv1.DoguVersion{stored.Status.Dogus[0].DoguVersion})
+	assert.Len(t, stored.Status.Dogus, 1, "the excluded dogu is not restored")
 }

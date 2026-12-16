@@ -25,7 +25,7 @@ import (
 func newBackupStateForTest(backupName string) state.BackupState {
 	return state.BackupState{
 		Name:     backupName,
-		Coverage: backupv1.BackupCoverageFull,
+		Coverage: backupv1.CoverageFull,
 		Units: []backupv1.UnitIdentifier{
 			{Type: backupv1.UnitTypeDoguV2},
 			{Type: backupv1.UnitTypeDogu, Name: "ldap"},
@@ -75,7 +75,7 @@ func TestReconcilerEnsureProviderBackupCreated(t *testing.T) {
 		assert.Equal(t, 4, counter.veleroBackupCreateCount)
 		assert.Equal(t, 1, counter.subResourcePatchCount)
 
-		assert.Equal(t, backupv1.BackupCoverageFull, backup.Status.BackupCoverage)
+		assert.Equal(t, backupv1.CoverageFull, backup.Status.BackupCoverage)
 		require.NotNil(t, backup.Status.GlobalConfig)
 		assert.Equal(t, &backupv1.ProviderRef{Name: "backup-global-config"}, backup.Status.GlobalConfig.ProviderRef)
 		assert.Equal(t, "ces.example.com", backup.Status.GlobalConfig.FQDN)

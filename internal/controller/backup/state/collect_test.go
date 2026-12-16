@@ -277,7 +277,7 @@ func TestBackupStateCollector_Collect(t *testing.T) {
 			},
 			want: BackupState{
 				Name:             testBackupName,
-				Coverage:         backupv1.BackupCoveragePartial,
+				Coverage:         backupv1.CoveragePartial,
 				BlueprintId:      "test-blueprint",
 				Units:            []backupv1.UnitIdentifier{{Type: backupv1.UnitTypeDogu, Name: "baseline"}, {Type: backupv1.UnitTypeComponents}},
 				InstalledDogusV2: nil,
@@ -317,7 +317,7 @@ func TestBackupStateCollector_Collect(t *testing.T) {
 			},
 			want: BackupState{
 				Name:        testBackupName,
-				Coverage:    backupv1.BackupCoveragePartial,
+				Coverage:    backupv1.CoveragePartial,
 				BlueprintId: "test-blueprint",
 				Units: []backupv1.UnitIdentifier{
 					{Type: "doguv2"},
@@ -354,7 +354,7 @@ func TestBackupStateCollector_Collect(t *testing.T) {
 			},
 			want: BackupState{
 				Name:        testBackupName,
-				Coverage:    backupv1.BackupCoverageFull,
+				Coverage:    backupv1.CoverageFull,
 				BlueprintId: "test-blueprint",
 				Units: []backupv1.UnitIdentifier{
 					{Type: "doguv2"},
@@ -385,7 +385,7 @@ func TestBackupStateCollector_Collect(t *testing.T) {
 			},
 			want: BackupState{
 				Name:     testBackupName,
-				Coverage: backupv1.BackupCoverageFull,
+				Coverage: backupv1.CoverageFull,
 				Units: []backupv1.UnitIdentifier{
 					{Type: "global-config"},
 					{Type: "components"},
@@ -417,7 +417,7 @@ func TestBackupStateCollector_Collect(t *testing.T) {
 			},
 			want: BackupState{
 				Name:        testBackupName,
-				Coverage:    backupv1.BackupCoverageFull,
+				Coverage:    backupv1.CoverageFull,
 				BlueprintId: "test-blueprint",
 				Units: []backupv1.UnitIdentifier{
 					{Type: "doguv2"},

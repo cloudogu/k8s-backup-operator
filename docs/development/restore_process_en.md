@@ -38,6 +38,29 @@ restore therefore does not count.
 Preparation runs only once: if `Prepared=True` is set or a Velero restore owned by this restore exists, the
 preparation steps and checks are skipped.
 
+## Unit Status
+
+While observing the Velero restores, the controller writes the status of every restored unit (`status.globalConfig`,
+`status.v2Dogus`, `status.dogus`, `status.components`) together with `ProviderSucceeded`. Its structure matches the
+backup status. Excluded or ignored units are omitted. The metadata comes from the labels and annotations of the Velero
+backups: the versions of the V2 and V3 dogus and of the components, the FQDN and domain (only with the `global-config`
+unit), and the `status.blueprintId` and `status.backupCoverage` of the backup. `status.restoreCoverage` is `partial` as
+soon as the spec excludes or ignores parts of the backup, and `full` otherwise.
+
+| Velero restore of the unit                      | `state`     | `reason`                      |
+|-------------------------------------------------|-------------|-------------------------------|
+| not created yet                                 | empty       | `ProviderRestorePending`      |
+| `New`                                           | empty       | `ProviderRestorePending`      |
+| `Running`                                       | empty       | `ProviderRestoreRunning`      |
+| unknown phase                                   | empty       | `ProviderRestoreStateUnknown` |
+| `Completed`                                     | `Succeeded` | `ProviderRestoreCompleted`    |
+| `PartiallyFailed`, `Failed`, `FailedValidation` | `Failed`    | `ProviderRestoreFailed`       |
+| aborted at the timeout or never started         | `Failed`    | `ProviderRestoreTimedOut`     |
+
+On a failure, `message` contains the phase, the number of errors and warnings, and the `failureReason` and validation
+errors of the Velero restore. `providerRef` references the Velero restore as soon as it exists. An older backup without
+units has no unit status; its `status.restoreCoverage` is always `full`.
+
 ## Failure and Deletion
 
 If Velero fails the restore of a unit, the remaining units still run (best effort). Once all of them finished, the
@@ -73,6 +96,8 @@ into a `Succeeded` condition once and keeps writing `status.status` for older cl
   waits or fails.
 - The [restore state](../../internal/controller/restore/state) collects the backup units of the source backup and
   decides which units to restore.
+- [unit_status.go](../../internal/controller/restore/unit_status.go) derives the unit status of the restore from the
+  restore state and the Velero restores.
 - The [Velero restore logic](../../internal/provider/velero/restore.go) creates, observes and deletes the Velero restores.
 - [scale.go](../../internal/controller/restore/scale.go) scales the workloads down and up again.
   [cleanup.go](../../internal/cleanup/cleanup.go) handles the deletion of the resources to be restored.

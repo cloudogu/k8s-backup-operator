@@ -301,14 +301,14 @@ func (b *BackupStateCollector) getUnits(backup *backupv1.Backup, v2Dogus []backu
 	return units
 }
 
-func (b *BackupStateCollector) getCoverage(backup *backupv1.Backup) backupv1.BackupCoverage {
+func (b *BackupStateCollector) getCoverage(backup *backupv1.Backup) backupv1.Coverage {
 	options := backup.Spec.Options
 	if len(backup.Spec.ExcludedDogus) == 0 &&
 		len(backup.Spec.ExcludedComponents) == 0 &&
 		(options == nil || (!options.IgnoreGlobalConfig && !options.IgnoreV2Dogus)) {
-		return backupv1.BackupCoverageFull
+		return backupv1.CoverageFull
 	}
-	return backupv1.BackupCoveragePartial
+	return backupv1.CoveragePartial
 }
 
 func getStringKey(m map[string]any, key string) (string, error) {

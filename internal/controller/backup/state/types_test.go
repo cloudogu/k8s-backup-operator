@@ -102,7 +102,7 @@ func TestBackupState_CommonLabels(t *testing.T) {
 	}
 	s := BackupState{
 		Name:     testBackupName,
-		Coverage: backupv1.BackupCoverageFull,
+		Coverage: backupv1.CoverageFull,
 	}
 	assert.Equalf(t, want, s.CommonLabels(), "CommonLabels()")
 }

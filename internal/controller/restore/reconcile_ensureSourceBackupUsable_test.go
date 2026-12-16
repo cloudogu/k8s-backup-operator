@@ -220,8 +220,8 @@ func TestCheckSourceBackup(t *testing.T) {
 				{Type: k8sv1.UnitTypeDoguV2, ProviderBackup: backupInPhase(velerov1.BackupPhaseInProgress)},
 				{Type: k8sv1.UnitTypeDogu, Name: "redmine", ProviderBackup: redmine},
 			},
-			V2Dogus:    []string{"cockpit"},
-			Components: []string{"k8s-loki"},
+			V2Dogus:    []k8sv1.DoguVersion{{Name: "cockpit"}},
+			Components: []k8sv1.ComponentVersion{{Name: "k8s-loki"}},
 		}
 	}
 	completed := backupInPhase(velerov1.BackupPhaseCompleted)

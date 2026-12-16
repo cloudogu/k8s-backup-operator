@@ -128,6 +128,37 @@ func TestSetConditionsRetriesOnConflictAndKeepsAConcurrentlyWrittenCondition(t *
 	assert.Equal(t, "Written by someone else while we were updating.", survivor.Message)
 }
 
+func TestUpdateStatusWritesTheStatusUpdateTogetherWithTheConditionsAlsoAfterAConflict(t *testing.T) {
+	writes := &clientWrites{}
+	updater := newConditionUpdater(newTestClientWithParent(t, writes.interceptor(), restoreWith("")))
+
+	stored := &k8sv1.Restore{}
+	require.NoError(t, updater.client.Get(t.Context(), client.ObjectKey{Namespace: testNamespace, Name: testRestore}, stored))
+	stale := stored.DeepCopy()
+	stale.ResourceVersion = "1"
+	update := func(status *k8sv1.RestoreStatus) {
+		status.RestoreCoverage = k8sv1.CoveragePartial
+		status.GlobalConfig = &k8sv1.GlobalConfigStatus{State: k8sv1.UnitStateSucceeded}
+	}
+
+	updated, err := updater.updateStatus(t.Context(), stale, update, successful(metav1.ConditionTrue, ReasonRestoreCompleted))
+	require.NoError(t, err)
+
+	require.Equal(t, 2, writes.parent.statusUpdates, "the conflicting write and the successful retry")
+	persisted := &k8sv1.Restore{}
+	require.NoError(t, updater.client.Get(t.Context(), client.ObjectKey{Namespace: testNamespace, Name: testRestore}, persisted))
+	for _, restore := range []*k8sv1.Restore{updated, persisted} {
+		assert.Equal(t, k8sv1.CoveragePartial, restore.Status.RestoreCoverage)
+		assert.Equal(t, k8sv1.UnitStateSucceeded, restore.Status.GlobalConfig.State)
+		assert.Equal(t, metav1.ConditionTrue, findSuccessfulCondition(restore).Status)
+	}
+
+	// an unchanged status update is no write
+	_, err = updater.updateStatus(t.Context(), updated, update, successful(metav1.ConditionTrue, ReasonRestoreCompleted))
+	require.NoError(t, err)
+	assert.Equal(t, 2, writes.parent.statusUpdates)
+}
+
 func TestSetConditionsReportsAFailedUpdateWithoutRetrying(t *testing.T) {
 	writes := &clientWrites{}
 	failing := interceptor.Funcs{
