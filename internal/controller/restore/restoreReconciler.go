@@ -140,6 +140,7 @@ func (r *restoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			r.requeueDelay,
 			r.ensureLegacyConditionsMigrated,
 			r.ensureRestoreLeaseReleased,
+			r.ensureLegacyRestoreStatus,
 		)
 	case operationCreate:
 		return runStages(

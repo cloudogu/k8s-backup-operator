@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [#226] Write the status of the restored units with the metadata of the backup (dogu and component versions,
     FQDN, domain, blueprint ID, backup coverage) and the new `status.restoreCoverage` to the restore;
     for a legacy backup only the blueprint ID and both coverages (always `full`)
+  - [#226] Write the blueprint ID and both coverages (always `full`) once to terminal restores of an older operator
+    version as well; the blueprint ID stays empty if their backup no longer exists
 
 ### Changed
 - [#174] (WIP) Create backups with backup units

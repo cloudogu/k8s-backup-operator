@@ -5,6 +5,7 @@ import (
 
 	v1 "github.com/cloudogu/k8s-backup-lib/applyconfiguration/api/v1"
 	"github.com/cloudogu/k8s-backup-operator/internal/conditions"
+	"github.com/cloudogu/k8s-backup-operator/internal/controller/restore/state"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
 	"github.com/cloudogu/k8s-registry-lib/repository"
@@ -368,8 +369,8 @@ func TestAConflictingConcurrentStatusWriteDuringReconciliationDropsNoCondition(t
 	_, errs := fixture.reconcileTimes(t.Context(), request, 1)
 	require.NoError(t, errs[0])
 
-	require.Equal(t, []recordedClientAction{statusUpdateOf(legacy), statusUpdateOf(legacy)},
-		fixture.clientActions.snapshot(), "the conflicting write and the successful retry")
+	require.Equal(t, []recordedClientAction{statusUpdateOf(legacy), statusUpdateOf(legacy), statusUpdateOf(legacy)},
+		fixture.clientActions.snapshot(), "the conflicting write, the successful retry and the status of the legacy restore")
 
 	stored := &backupv1.Restore{}
 	require.NoError(t, fixture.client.Get(t.Context(), request.NamespacedName, stored))
@@ -385,13 +386,16 @@ func TestAConflictingConcurrentStatusWriteDuringReconciliationDropsNoCondition(t
 func TestRepeatedReconciliationOfACompletedLegacyRestoreWritesConditions(t *testing.T) {
 	restore := &backupv1.Restore{
 		Name: testRestore, Namespace: testNamespace,
+		Spec:   backupv1.RestoreSpec{BackupName: testBackup},
 		Status: backupv1.RestoreStatus{Status: backupv1.RestoreStatusCompleted},
 	}
 
 	writes := &clientWrites{}
+	testClient := newTestClient(t, writes.interceptor(), restore)
 	reconciler := &restoreReconciler{
-		namespace: testNamespace,
-		k8sClient: newTestClient(t, writes.interceptor(), restore),
+		namespace:      testNamespace,
+		k8sClient:      testClient,
+		stateCollector: state.NewCollector(testClient),
 	}
 
 	request := ctrl.Request{Namespace: testNamespace, Name: testRestore}
@@ -402,12 +406,14 @@ func TestRepeatedReconciliationOfACompletedLegacyRestoreWritesConditions(t *test
 		require.Equal(t, ctrl.Result{}, result)
 	}
 
-	require.Equal(t, 1, writes.parent.statusUpdates, "the migration must be persisted exactly once")
+	require.Equal(t, 2, writes.parent.statusUpdates, "the migration and the status of the legacy restore must be persisted exactly once")
 	stored := &backupv1.Restore{}
 	require.NoError(t, reconciler.k8sClient.Get(t.Context(), client.ObjectKey{Namespace: testNamespace, Name: testRestore}, stored))
 	require.Equal(t, backupv1.RestoreStatusCompleted, stored.Status.Status)
 	require.Equal(t, metav1.ConditionTrue, findSuccessfulCondition(stored).Status)
 	require.Equal(t, ReasonMigratedFromLegacyStatus, findSuccessfulCondition(stored).Reason)
+	require.Equal(t, backupv1.CoverageFull, stored.Status.RestoreCoverage)
+	require.Equal(t, backupv1.CoverageFull, stored.Status.BackupCoverage)
 }
 
 func TestAParentNotFoundRacePerformsNoWritesOrExternalActions(t *testing.T) {
