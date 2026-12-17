@@ -53,12 +53,17 @@ func TestPreparationScalesDownCleansUpAndPersistsItsMilestoneWithoutStartingTheR
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Run(func(context.Context, []string, []string) {
 		stageOrder = append(stageOrder, "scale-down")
-	}).Return(nil).Once()
+	}).Return(nil).Twice()
 	cleanupMock := newMockCleanupManager(t)
-	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Run(func(_ context.Context, restoreState state.RestoreState, spec k8sv1.RestoreSpec) {
+	cleanupMock.EXPECT().CleanupDogus(t.Context(), mock.Anything, mock.Anything).Run(func(_ context.Context, restoreState state.RestoreState, spec k8sv1.RestoreSpec) {
 		assert.Equal(t, state.KindLegacy, restoreState.Kind, "the cleanup must get the collected state of the source backup")
 		assert.Equal(t, restore.Spec, spec, "the cleanup must get the spec to keep ignored or excluded units")
-		stageOrder = append(stageOrder, "cleanup")
+		stageOrder = append(stageOrder, "cleanup-dogus")
+	}).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupComponents(t.Context(), mock.Anything, mock.Anything).Run(func(_ context.Context, restoreState state.RestoreState, spec k8sv1.RestoreSpec) {
+		assert.Equal(t, state.KindLegacy, restoreState.Kind, "the cleanup must get the collected state of the source backup")
+		assert.Equal(t, restore.Spec, spec, "the cleanup must get the spec to keep ignored or excluded units")
+		stageOrder = append(stageOrder, "cleanup-components")
 	}).Return(true, nil).Once()
 	sareProtectorMock := newMockSareProtector(t)
 	sareProtectorMock.EXPECT().ProtectSARE(t.Context(), mock.Anything, mock.Anything).Return(nil).Once()
@@ -81,7 +86,7 @@ func TestPreparationScalesDownCleansUpAndPersistsItsMilestoneWithoutStartingTheR
 	assert.Equal(t, ctrl.Result{RequeueAfter: defaultRequeueDelay}, results[0], "the preparation must end the reconciliation")
 	assert.Equal(t, []recordedClientAction{statusUpdateOf(restore)}, fixture.clientActions.snapshot(),
 		"the preparation must persist its milestone in one status write")
-	assert.Equal(t, []string{"provider-ready", "maintenance", "cleanup", "scale-down"}, stageOrder)
+	assert.Equal(t, []string{"provider-ready", "maintenance", "cleanup-dogus", "scale-down", "scale-down", "cleanup-components"}, stageOrder)
 	assertPreparedCondition(t, fixture.client, metav1.ConditionTrue, ReasonPreparationCompleted)
 }
 
@@ -188,9 +193,11 @@ func TestPreparationContinuesWhenTheMaintenanceModeCannotBeActivated(t *testing.
 		Text:  maintenanceModeText,
 	}, false).Return(assert.AnError).Once()
 	scaleMock := newMockScaleManager(t)
-	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Once()
+	// once for the dogus and once for the components
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Twice()
 	cleanupMock := newMockCleanupManager(t)
-	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupDogus(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupComponents(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
 	sareProtectorMock := newMockSareProtector(t)
 	sareProtectorMock.EXPECT().ProtectSARE(t.Context(), mock.Anything, mock.Anything).Return(nil).Once()
 
@@ -218,7 +225,7 @@ func TestAFailedScaleDownReportsPreparedFalseAndRetriesWithoutCleaningUp(t *test
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
 	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
 	cleanupMock := newMockCleanupManager(t)
-	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupDogus(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
 	scaleMock := newMockScaleManager(t)
 	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(assert.AnError).Once()
 	sareProtectorMock := newMockSareProtector(t)
@@ -234,7 +241,7 @@ func TestAFailedScaleDownReportsPreparedFalseAndRetriesWithoutCleaningUp(t *test
 	results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
 
 	require.ErrorIs(t, errs[0], assert.AnError)
-	assert.ErrorContains(t, errs[0], "failed to scale down workloads before restore")
+	assert.ErrorContains(t, errs[0], "failed to scale down dogus before restore")
 	assert.Equal(t, ctrl.Result{}, results[0], "an error carries the retry, so there must be no explicit requeue")
 	assertPreparedCondition(t, fixture.client, metav1.ConditionFalse, ReasonPreparationFailed)
 
@@ -282,7 +289,7 @@ func TestAFailedCleanupReportsPreparedFalseAndRetries(t *testing.T) {
 	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
 	scaleMock := newMockScaleManager(t)
 	cleanupMock := newMockCleanupManager(t)
-	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(false, assert.AnError).Once()
+	cleanupMock.EXPECT().CleanupDogus(t.Context(), mock.Anything, mock.Anything).Return(false, assert.AnError).Once()
 	sareProtectorMock := newMockSareProtector(t)
 	sareProtectorMock.EXPECT().ProtectSARE(t.Context(), mock.Anything, mock.Anything).Return(nil).Once()
 
@@ -296,7 +303,7 @@ func TestAFailedCleanupReportsPreparedFalseAndRetries(t *testing.T) {
 	results, errs := fixture.reconcileTimes(t.Context(), newRestoreRequest(testRestore), 1)
 
 	require.ErrorIs(t, errs[0], assert.AnError)
-	assert.ErrorContains(t, errs[0], "failed to cleanup before restore")
+	assert.ErrorContains(t, errs[0], "failed to cleanup dogus before restore")
 	assert.Equal(t, ctrl.Result{}, results[0])
 	assertPreparedCondition(t, fixture.client, metav1.ConditionFalse, ReasonPreparationFailed)
 }
@@ -309,9 +316,10 @@ func TestACleanupWithDoneFalseStaysPreparedUnknownAndRetries(t *testing.T) {
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
 	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
 	scaleMock := newMockScaleManager(t)
-	scaleMock.EXPECT().ScaleDown(t.Context(), mock.Anything, mock.Anything).Return(nil).Once()
+	// only the dogus are scaled down; the components are needed until the dogus are deleted
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Once()
 	cleanupMock := newMockCleanupManager(t)
-	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(false, nil).Once()
+	cleanupMock.EXPECT().CleanupDogus(t.Context(), mock.Anything, mock.Anything).Return(false, nil).Once()
 	sareProtectorMock := newMockSareProtector(t)
 	sareProtectorMock.EXPECT().ProtectSARE(t.Context(), mock.Anything, mock.Anything).Return(nil).Once()
 
@@ -366,9 +374,11 @@ func TestAnUnpersistablePreparationMilestoneIsRetriedWithoutStartingTheRestore(t
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
 	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
 	scaleMock := newMockScaleManager(t)
-	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Once()
+	// once for the dogus and once for the components
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Twice()
 	cleanupMock := newMockCleanupManager(t)
-	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupDogus(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupComponents(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
 	sareProtectorMock := newMockSareProtector(t)
 	sareProtectorMock.EXPECT().ProtectSARE(t.Context(), mock.Anything, mock.Anything).Return(nil).Once()
 
@@ -453,9 +463,11 @@ func TestAnUnreadyProviderIsReportedOnceAndTheRecoveryIsReportedOnce(t *testing.
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
 	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
 	scaleMock := newMockScaleManager(t)
-	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Once()
+	// once for the dogus and once for the components
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Twice()
 	cleanupMock := newMockCleanupManager(t)
-	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupDogus(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupComponents(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
 	sareProtectorMock := newMockSareProtector(t)
 	sareProtectorMock.EXPECT().ProtectSARE(t.Context(), mock.Anything, mock.Anything).Return(nil).Once()
 
@@ -488,4 +500,140 @@ func TestAnUnreadyProviderIsReportedOnceAndTheRecoveryIsReportedOnce(t *testing.
 
 	require.NoError(t, errs[0])
 	assertPreparedCondition(t, fixture.client, metav1.ConditionTrue, ReasonPreparationCompleted)
+}
+
+// unitRestoreState is the state of a unit backup with a dogu and a component, e.g. a dogu bringing along
+// resources whose finalizers are removed by the operator of the component.
+func unitRestoreState() state.RestoreState {
+	return state.RestoreState{Kind: state.KindUnits, V3Dogus: []string{"redmine"}, Components: []string{"k8s-auth-registration"}}
+}
+
+func newPhasedPreparationReconciler(t *testing.T, restore *k8sv1.Restore, recorderMock *mockEventRecorder, cleanupMock *mockCleanupManager, scaleMock *mockScaleManager) (*restoreReconciler, client.Client) {
+	t.Helper()
+
+	stateCollectorMock := newMockStateCollector(t)
+	stateCollectorMock.EXPECT().Collect(t.Context(), restore).Return(unitRestoreState(), nil).Once()
+	sareProtectorMock := newMockSareProtector(t)
+	sareProtectorMock.EXPECT().ProtectSARE(t.Context(), []string{"redmine"}, []string{"k8s-auth-registration"}).Return(nil).Once()
+
+	testClient := newTestClient(t, interceptor.Funcs{}, restore)
+	return &restoreReconciler{
+		namespace:      testNamespace,
+		recorder:       recorderMock,
+		k8sClient:      testClient,
+		cleanup:        cleanupMock,
+		scaleManager:   scaleMock,
+		sareProtector:  sareProtectorMock,
+		stateCollector: stateCollectorMock,
+		requeueDelay:   requeueAfterTest,
+	}, testClient
+}
+
+// Components may be needed to delete a dogu, e.g. an operator removing the finalizers of resources the dogu
+// brought along. They must keep running until the dogus are deleted.
+func TestPreparationKeepsTheComponentsRunningUntilTheDogusAreDeleted(t *testing.T) {
+	restore := withInitializedConditions(withMetadata(newParentRestore()))
+	recorderMock := newMockEventRecorder(t)
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonPreparing, actionPrepareRestore, "Preparation in progress - scale down and cleanup").Once()
+	cleanupMock := newMockCleanupManager(t)
+	cleanupMock.EXPECT().CleanupDogus(t.Context(), unitRestoreState(), restore.Spec).Return(false, nil).Once()
+	// The mocks carry no expectations for the components, so scaling them down or deleting their resources would fail.
+	scaleMock := newMockScaleManager(t)
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string{"redmine"}, []string(nil)).Return(nil).Once()
+	reconciler, testClient := newPhasedPreparationReconciler(t, restore, recorderMock, cleanupMock, scaleMock)
+
+	_, outcome := reconciler.ensurePreparation(t.Context(), restore)
+
+	assert.Equal(t, retryAfter(requeueAfterTest), outcome)
+	assertPreparedCondition(t, testClient, metav1.ConditionUnknown, conditions.ReasonPending)
+}
+
+// The components are scaled down before their resources are deleted: a pvc in use cannot be deleted, and a
+// running component could recreate a deleted resource, which the restore would then skip.
+func TestPreparationScalesDownTheComponentsAfterTheDogusAndBeforeDeletingTheirResources(t *testing.T) {
+	restore := withInitializedConditions(withMetadata(newParentRestore()))
+	var stageOrder []string
+	recorderMock := newMockEventRecorder(t)
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonPreparing, actionPrepareRestore, "Preparation in progress - scale down and cleanup").Once()
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonCleanupCompleted, actionPrepareRestore, "Cleanup and scale-down before restore completed").Once()
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonPreparationCompleted, actionPrepareRestore, "Preparation completed").Once()
+	cleanupMock := newMockCleanupManager(t)
+	cleanupMock.EXPECT().CleanupDogus(t.Context(), unitRestoreState(), restore.Spec).Run(func(context.Context, state.RestoreState, k8sv1.RestoreSpec) {
+		stageOrder = append(stageOrder, "cleanup-dogus")
+	}).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupComponents(t.Context(), unitRestoreState(), restore.Spec).Run(func(context.Context, state.RestoreState, k8sv1.RestoreSpec) {
+		stageOrder = append(stageOrder, "cleanup-components")
+	}).Return(true, nil).Once()
+	scaleMock := newMockScaleManager(t)
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string{"redmine"}, []string(nil)).Run(func(context.Context, []string, []string) {
+		stageOrder = append(stageOrder, "scale-down-dogus")
+	}).Return(nil).Once()
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string{"k8s-auth-registration"}).Run(func(context.Context, []string, []string) {
+		stageOrder = append(stageOrder, "scale-down-components")
+	}).Return(nil).Once()
+	reconciler, testClient := newPhasedPreparationReconciler(t, restore, recorderMock, cleanupMock, scaleMock)
+
+	_, outcome := reconciler.ensurePreparation(t.Context(), restore)
+
+	assert.Equal(t, retryAfter(requeueAfterTest), outcome)
+	assert.Equal(t, []string{"cleanup-dogus", "scale-down-dogus", "scale-down-components", "cleanup-components"}, stageOrder)
+	assertPreparedCondition(t, testClient, metav1.ConditionTrue, ReasonPreparationCompleted)
+}
+
+func TestAnUnfinishedComponentCleanupStaysPreparedUnknownAndRetries(t *testing.T) {
+	restore := withInitializedConditions(withMetadata(newParentRestore()))
+	recorderMock := newMockEventRecorder(t)
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonPreparing, actionPrepareRestore, "Preparation in progress - scale down and cleanup").Once()
+	cleanupMock := newMockCleanupManager(t)
+	cleanupMock.EXPECT().CleanupDogus(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupComponents(t.Context(), mock.Anything, mock.Anything).Return(false, nil).Once()
+	scaleMock := newMockScaleManager(t)
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string{"redmine"}, []string(nil)).Return(nil).Once()
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string{"k8s-auth-registration"}).Return(nil).Once()
+	reconciler, testClient := newPhasedPreparationReconciler(t, restore, recorderMock, cleanupMock, scaleMock)
+
+	_, outcome := reconciler.ensurePreparation(t.Context(), restore)
+
+	assert.Equal(t, retryAfter(requeueAfterTest), outcome)
+	assertPreparedCondition(t, testClient, metav1.ConditionUnknown, conditions.ReasonPending)
+}
+
+func TestAFailedComponentScaleDownReportsPreparedFalseWithoutCleaningUpTheComponents(t *testing.T) {
+	restore := withInitializedConditions(withMetadata(newParentRestore()))
+	recorderMock := newMockEventRecorder(t)
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonPreparing, actionPrepareRestore, "Preparation in progress - scale down and cleanup").Once()
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, ReasonPreparationFailed, actionPrepareRestore, "The preparation of the ecosystem failed -> retrying").Once()
+	cleanupMock := newMockCleanupManager(t)
+	cleanupMock.EXPECT().CleanupDogus(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
+	scaleMock := newMockScaleManager(t)
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string{"redmine"}, []string(nil)).Return(nil).Once()
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string{"k8s-auth-registration"}).Return(assert.AnError).Once()
+	reconciler, testClient := newPhasedPreparationReconciler(t, restore, recorderMock, cleanupMock, scaleMock)
+
+	_, outcome := reconciler.ensurePreparation(t.Context(), restore)
+
+	require.ErrorIs(t, outcome.err, assert.AnError)
+	assert.ErrorContains(t, outcome.err, "failed to scale down components before restore")
+	assertPreparedCondition(t, testClient, metav1.ConditionFalse, ReasonPreparationFailed)
+}
+
+func TestAFailedComponentCleanupReportsPreparedFalseAndRetries(t *testing.T) {
+	restore := withInitializedConditions(withMetadata(newParentRestore()))
+	recorderMock := newMockEventRecorder(t)
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, ReasonPreparing, actionPrepareRestore, "Preparation in progress - scale down and cleanup").Once()
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, ReasonCleanupFailed, actionPrepareRestore, "Cleanup before restore failed").Once()
+	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeWarning, ReasonPreparationFailed, actionPrepareRestore, "The preparation of the ecosystem failed -> retrying").Once()
+	cleanupMock := newMockCleanupManager(t)
+	cleanupMock.EXPECT().CleanupDogus(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupComponents(t.Context(), mock.Anything, mock.Anything).Return(false, assert.AnError).Once()
+	scaleMock := newMockScaleManager(t)
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string{"redmine"}, []string(nil)).Return(nil).Once()
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string{"k8s-auth-registration"}).Return(nil).Once()
+	reconciler, testClient := newPhasedPreparationReconciler(t, restore, recorderMock, cleanupMock, scaleMock)
+
+	_, outcome := reconciler.ensurePreparation(t.Context(), restore)
+
+	require.ErrorIs(t, outcome.err, assert.AnError)
+	assert.ErrorContains(t, outcome.err, "failed to cleanup components before restore")
+	assertPreparedCondition(t, testClient, metav1.ConditionFalse, ReasonPreparationFailed)
 }

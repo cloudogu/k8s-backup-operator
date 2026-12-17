@@ -131,9 +131,11 @@ func TestARestorableSourceBackupLetsThePreparationRun(t *testing.T) {
 	recorderMock.EXPECT().Eventf(matchesCloudoguRestoreNamed(testRestore), nil, corev1.EventTypeNormal, mock.Anything, mock.Anything, mock.Anything).Times(3)
 
 	scaleMock := newMockScaleManager(t)
-	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Once()
+	// once for the dogus and once for the components
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Twice()
 	cleanupMock := newMockCleanupManager(t)
-	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupDogus(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupComponents(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
 	maintenanceMock := newMockMaintenanceModeSwitch(t)
 	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
 	sareProtectorMock := newMockSareProtector(t)
