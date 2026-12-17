@@ -53,37 +53,47 @@ func NewManager(client k8sClient, namespace string) *DefaultCleanupManager {
 	return &DefaultCleanupManager{client: client, namespace: namespace, deleteWaitTime: defaultWaitTime}
 }
 
-// Cleanup deletes all resources that need to be deleted before restoring the backup.
-// It waits for the deletion of the resources to complete.
-// If the deletion fails, the cleanup will fail.
-// For a unit backup only the dogus and components which are restored are deleted; ignored or excluded ones are kept.
-// For a legacy backup all dogus and all resources with a backup scope are deleted, because the whole backup is restored.
-func (c *DefaultCleanupManager) Cleanup(ctx context.Context, restoreState state.RestoreState, spec backupv1.RestoreSpec) (bool, error) {
-	logging.Info(ctx, "starting cleanup before restore...", "kind", restoreState.Kind)
+// CleanupDogus deletes the dogus and their pvcs that need to be deleted before restoring the backup.
+// It reports whether the deletion completed; until then it has to be called again.
+// For a unit backup only the restored dogus are deleted; ignored or excluded ones are kept.
+// For a legacy backup all dogus are deleted, because the whole backup is restored.
+//
+// The dogus are cleaned up separately from the component resources, because components may still be
+// needed to complete the deletion of a dogu (e.g. an operator removing the finalizers of resources the dogu brought along).
+func (c *DefaultCleanupManager) CleanupDogus(ctx context.Context, restoreState state.RestoreState, spec backupv1.RestoreSpec) (bool, error) {
+	logging.Info(ctx, "starting dogu cleanup before restore...", "kind", restoreState.Kind)
 
 	selectors, err := newCleanupSelectors(restoreState, spec)
 	if err != nil {
-		return false, fmt.Errorf("failed to determine the resources to clean up: %w", err)
+		return false, fmt.Errorf("failed to determine the dogus to clean up: %w", err)
 	}
 
-	var cleanupErr error
-	var dogusDone bool
 	if selectors.dogus == nil {
-		dogusDone = true
 		logging.Info(ctx, "no dogus to clean up")
-	} else if dogusDone, cleanupErr = c.cleanupDogus(ctx, selectors.dogus, selectors.doguPVCs); cleanupErr != nil {
-		return false, cleanupErr
+		return true, nil
 	}
 
-	var componentsDone bool
+	return c.cleanupDogus(ctx, selectors.dogus, selectors.doguPVCs)
+}
+
+// CleanupComponents deletes the resources with a backup scope of the components that need to be deleted before
+// restoring the backup. It reports whether the deletion completed; until then it has to be called again.
+// For a unit backup only the resources of the restored components are deleted; ignored or excluded ones are kept.
+// For a legacy backup all resources with a backup scope are deleted, because the whole backup is restored.
+func (c *DefaultCleanupManager) CleanupComponents(ctx context.Context, restoreState state.RestoreState, spec backupv1.RestoreSpec) (bool, error) {
+	logging.Info(ctx, "starting component cleanup before restore...", "kind", restoreState.Kind)
+
+	selectors, err := newCleanupSelectors(restoreState, spec)
+	if err != nil {
+		return false, fmt.Errorf("failed to determine the component resources to clean up: %w", err)
+	}
+
 	if selectors.componentResources == nil {
-		componentsDone = true
 		logging.Info(ctx, "no components to clean up component resources for")
-	} else if componentsDone, cleanupErr = c.cleanupComponentResources(ctx, selectors.componentResources); cleanupErr != nil {
-		return false, cleanupErr
+		return true, nil
 	}
 
-	return dogusDone && componentsDone, nil
+	return c.cleanupComponentResources(ctx, selectors.componentResources)
 }
 
 // cleanupDogus deletes the dogus and the dogu pvcs matching the selectors.

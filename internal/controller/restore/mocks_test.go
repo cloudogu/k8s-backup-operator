@@ -2604,12 +2604,12 @@ func (_m *mockCleanupManager) EXPECT() *mockCleanupManager_Expecter {
 	return &mockCleanupManager_Expecter{mock: &_m.Mock}
 }
 
-// Cleanup provides a mock function for the type mockCleanupManager
-func (_mock *mockCleanupManager) Cleanup(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec) (bool, error) {
+// CleanupComponents provides a mock function for the type mockCleanupManager
+func (_mock *mockCleanupManager) CleanupComponents(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec) (bool, error) {
 	ret := _mock.Called(ctx, restoreState, spec)
 
 	if len(ret) == 0 {
-		panic("no return value specified for Cleanup")
+		panic("no return value specified for CleanupComponents")
 	}
 
 	var r0 bool
@@ -2630,20 +2630,20 @@ func (_mock *mockCleanupManager) Cleanup(ctx context.Context, restoreState state
 	return r0, r1
 }
 
-// mockCleanupManager_Cleanup_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Cleanup'
-type mockCleanupManager_Cleanup_Call struct {
+// mockCleanupManager_CleanupComponents_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CleanupComponents'
+type mockCleanupManager_CleanupComponents_Call struct {
 	*mock.Call
 }
 
-// Cleanup is a helper method to define mock.On call
+// CleanupComponents is a helper method to define mock.On call
 //   - ctx context.Context
 //   - restoreState state.RestoreState
 //   - spec v1.RestoreSpec
-func (_e *mockCleanupManager_Expecter) Cleanup(ctx any, restoreState any, spec any) *mockCleanupManager_Cleanup_Call {
-	return &mockCleanupManager_Cleanup_Call{Call: _e.mock.On("Cleanup", ctx, restoreState, spec)}
+func (_e *mockCleanupManager_Expecter) CleanupComponents(ctx any, restoreState any, spec any) *mockCleanupManager_CleanupComponents_Call {
+	return &mockCleanupManager_CleanupComponents_Call{Call: _e.mock.On("CleanupComponents", ctx, restoreState, spec)}
 }
 
-func (_c *mockCleanupManager_Cleanup_Call) Run(run func(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec)) *mockCleanupManager_Cleanup_Call {
+func (_c *mockCleanupManager_CleanupComponents_Call) Run(run func(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec)) *mockCleanupManager_CleanupComponents_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -2666,12 +2666,84 @@ func (_c *mockCleanupManager_Cleanup_Call) Run(run func(ctx context.Context, res
 	return _c
 }
 
-func (_c *mockCleanupManager_Cleanup_Call) Return(done bool, err error) *mockCleanupManager_Cleanup_Call {
+func (_c *mockCleanupManager_CleanupComponents_Call) Return(done bool, err error) *mockCleanupManager_CleanupComponents_Call {
 	_c.Call.Return(done, err)
 	return _c
 }
 
-func (_c *mockCleanupManager_Cleanup_Call) RunAndReturn(run func(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec) (bool, error)) *mockCleanupManager_Cleanup_Call {
+func (_c *mockCleanupManager_CleanupComponents_Call) RunAndReturn(run func(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec) (bool, error)) *mockCleanupManager_CleanupComponents_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// CleanupDogus provides a mock function for the type mockCleanupManager
+func (_mock *mockCleanupManager) CleanupDogus(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec) (bool, error) {
+	ret := _mock.Called(ctx, restoreState, spec)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CleanupDogus")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.RestoreState, v1.RestoreSpec) (bool, error)); ok {
+		return returnFunc(ctx, restoreState, spec)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, state.RestoreState, v1.RestoreSpec) bool); ok {
+		r0 = returnFunc(ctx, restoreState, spec)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, state.RestoreState, v1.RestoreSpec) error); ok {
+		r1 = returnFunc(ctx, restoreState, spec)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// mockCleanupManager_CleanupDogus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CleanupDogus'
+type mockCleanupManager_CleanupDogus_Call struct {
+	*mock.Call
+}
+
+// CleanupDogus is a helper method to define mock.On call
+//   - ctx context.Context
+//   - restoreState state.RestoreState
+//   - spec v1.RestoreSpec
+func (_e *mockCleanupManager_Expecter) CleanupDogus(ctx any, restoreState any, spec any) *mockCleanupManager_CleanupDogus_Call {
+	return &mockCleanupManager_CleanupDogus_Call{Call: _e.mock.On("CleanupDogus", ctx, restoreState, spec)}
+}
+
+func (_c *mockCleanupManager_CleanupDogus_Call) Run(run func(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec)) *mockCleanupManager_CleanupDogus_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 state.RestoreState
+		if args[1] != nil {
+			arg1 = args[1].(state.RestoreState)
+		}
+		var arg2 v1.RestoreSpec
+		if args[2] != nil {
+			arg2 = args[2].(v1.RestoreSpec)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *mockCleanupManager_CleanupDogus_Call) Return(done bool, err error) *mockCleanupManager_CleanupDogus_Call {
+	_c.Call.Return(done, err)
+	return _c
+}
+
+func (_c *mockCleanupManager_CleanupDogus_Call) RunAndReturn(run func(ctx context.Context, restoreState state.RestoreState, spec v1.RestoreSpec) (bool, error)) *mockCleanupManager_CleanupDogus_Call {
 	_c.Call.Return(run)
 	return _c
 }

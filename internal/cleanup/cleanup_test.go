@@ -37,7 +37,7 @@ func TestNewManager(t *testing.T) {
 	assert.Equal(t, defaultWaitTime, actual.deleteWaitTime)
 }
 
-func TestDefaultCleanupManager_Cleanup(t *testing.T) {
+func TestDefaultCleanupManager_CleanupDogusAndComponents(t *testing.T) {
 	existingResources := func() []client.Object {
 		return []client.Object{
 			newDogu("cas"), newDogu("postfix"), newDogu("redmine"),
@@ -60,7 +60,8 @@ func TestDefaultCleanupManager_Cleanup(t *testing.T) {
 		name               string
 		restoreState       state.RestoreState
 		spec               backupv1.RestoreSpec
-		wantDone           bool
+		wantDogusDone      bool
+		wantComponentsDone bool
 		wantDogus          []string
 		wantPVCs           []string
 		wantConfigMaps     []string
@@ -68,39 +69,43 @@ func TestDefaultCleanupManager_Cleanup(t *testing.T) {
 		wantNothingDeleted bool
 	}{
 		{
-			name:           "legacy deletes all dogus and all resources with a backup scope",
-			restoreState:   state.RestoreState{Kind: state.KindLegacy, Units: []state.UnitBackup{{}}},
-			wantDone:       false,
-			wantDogus:      nil,
-			wantPVCs:       nil,
-			wantConfigMaps: []string{"unscoped"},
+			name:               "legacy deletes all dogus and all resources with a backup scope",
+			restoreState:       state.RestoreState{Kind: state.KindLegacy, Units: []state.UnitBackup{{}}},
+			wantDogusDone:      false,
+			wantComponentsDone: false,
+			wantDogus:          nil,
+			wantPVCs:           nil,
+			wantConfigMaps:     []string{"unscoped"},
 		},
 		{
-			name:           "units delete only the restored dogus and components",
-			restoreState:   units,
-			spec:           backupv1.RestoreSpec{ExcludedDogus: []string{"postfix"}, ExcludedComponents: []string{"k8s-loki"}},
-			wantDone:       false,
-			wantDogus:      []string{"postfix", "unlabeled"},
-			wantPVCs:       []string{"postfix-data"},
-			wantConfigMaps: []string{"loki-config", "unscoped"},
+			name:               "units delete only the restored dogus and components",
+			restoreState:       units,
+			spec:               backupv1.RestoreSpec{ExcludedDogus: []string{"postfix"}, ExcludedComponents: []string{"k8s-loki"}},
+			wantDogusDone:      false,
+			wantComponentsDone: false,
+			wantDogus:          []string{"postfix", "unlabeled"},
+			wantPVCs:           []string{"postfix-data"},
+			wantConfigMaps:     []string{"loki-config", "unscoped"},
 		},
 		{
-			name:           "units without restored dogus skip the dogu cleanup",
-			restoreState:   units,
-			spec:           backupv1.RestoreSpec{ExcludedDogus: []string{"postfix", "redmine"}, Options: &backupv1.UnitOptions{IgnoreV2Dogus: true}},
-			wantDone:       false,
-			wantDogus:      []string{"cas", "postfix", "redmine", "unlabeled"},
-			wantPVCs:       []string{"cas-data", "postfix-data"},
-			wantConfigMaps: []string{"unscoped"},
+			name:               "units without restored dogus skip the dogu cleanup",
+			restoreState:       units,
+			spec:               backupv1.RestoreSpec{ExcludedDogus: []string{"postfix", "redmine"}, Options: &backupv1.UnitOptions{IgnoreV2Dogus: true}},
+			wantDogusDone:      true,
+			wantComponentsDone: false,
+			wantDogus:          []string{"cas", "postfix", "redmine", "unlabeled"},
+			wantPVCs:           []string{"cas-data", "postfix-data"},
+			wantConfigMaps:     []string{"unscoped"},
 		},
 		{
-			name:           "units without restored components skip the component resource cleanup",
-			restoreState:   units,
-			spec:           backupv1.RestoreSpec{ExcludedComponents: []string{"k8s-loki", "k8s-velero"}},
-			wantDone:       false,
-			wantDogus:      []string{"unlabeled"},
-			wantPVCs:       nil,
-			wantConfigMaps: []string{"loki-config", "unscoped", "velero-config"},
+			name:               "units without restored components skip the component resource cleanup",
+			restoreState:       units,
+			spec:               backupv1.RestoreSpec{ExcludedComponents: []string{"k8s-loki", "k8s-velero"}},
+			wantDogusDone:      false,
+			wantComponentsDone: true,
+			wantDogus:          []string{"unlabeled"},
+			wantPVCs:           nil,
+			wantConfigMaps:     []string{"loki-config", "unscoped", "velero-config"},
 		},
 		{
 			name:         "nothing to delete means done",
@@ -113,10 +118,11 @@ func TestDefaultCleanupManager_Cleanup(t *testing.T) {
 					IgnoreV2Dogus:      true,
 				},
 			},
-			wantDone:       true,
-			wantDogus:      []string{"cas", "postfix", "redmine", "unlabeled"},
-			wantPVCs:       []string{"cas-data", "postfix-data"},
-			wantConfigMaps: []string{"unscoped", "loki-config", "velero-config"},
+			wantDogusDone:      true,
+			wantComponentsDone: true,
+			wantDogus:          []string{"cas", "postfix", "redmine", "unlabeled"},
+			wantPVCs:           []string{"cas-data", "postfix-data"},
+			wantConfigMaps:     []string{"unscoped", "loki-config", "velero-config"},
 		},
 		{
 			name:               "unknown backup kind fails without deleting anything",
@@ -136,14 +142,20 @@ func TestDefaultCleanupManager_Cleanup(t *testing.T) {
 				},
 			}, existingResources()...)
 
-			done, err := newTestManager(k8sClient).Cleanup(t.Context(), tt.restoreState, tt.spec)
+			manager := newTestManager(k8sClient)
+
+			dogusDone, dogusErr := manager.CleanupDogus(t.Context(), tt.restoreState, tt.spec)
+			componentsDone, componentsErr := manager.CleanupComponents(t.Context(), tt.restoreState, tt.spec)
 
 			if tt.wantErrMsg != "" {
-				assert.ErrorContains(t, err, tt.wantErrMsg)
+				assert.ErrorContains(t, dogusErr, tt.wantErrMsg)
+				assert.ErrorContains(t, componentsErr, tt.wantErrMsg)
 				return
 			}
-			require.NoError(t, err)
-			assert.Equal(t, tt.wantDone, done)
+			require.NoError(t, dogusErr)
+			require.NoError(t, componentsErr)
+			assert.Equal(t, tt.wantDogusDone, dogusDone, "dogus done")
+			assert.Equal(t, tt.wantComponentsDone, componentsDone, "components done")
 			assert.ElementsMatch(t, tt.wantDogus, existingNames(t, k8sClient, doguGVK), "dogus")
 			assert.ElementsMatch(t, tt.wantPVCs, existingNames(t, k8sClient, pvcGVK), "pvcs")
 			assert.ElementsMatch(t, tt.wantConfigMaps, existingNames(t, k8sClient, configMapGVK), "configmaps")
@@ -151,7 +163,7 @@ func TestDefaultCleanupManager_Cleanup(t *testing.T) {
 	}
 }
 
-func TestDefaultCleanupManager_Cleanup_errors(t *testing.T) {
+func TestDefaultCleanupManager_CleanupDogusAndComponents_errors(t *testing.T) {
 	restoreState := state.RestoreState{Kind: state.KindUnits, V3Dogus: []string{"cas"}, Components: []string{"k8s-velero"}}
 	failListOf := func(kind string) interceptor.Funcs {
 		return interceptor.Funcs{
@@ -167,20 +179,51 @@ func TestDefaultCleanupManager_Cleanup_errors(t *testing.T) {
 	tests := []struct {
 		name       string
 		funcs      interceptor.Funcs
+		cleanup    func(*DefaultCleanupManager, context.Context, state.RestoreState, backupv1.RestoreSpec) (bool, error)
 		wantErrMsg string
 	}{
-		{name: "fail to cleanup dogus", funcs: failListOf("Dogu"), wantErrMsg: "failed to cleanup dogus"},
-		{name: "fail to cleanup dogu pvcs", funcs: failListOf("PersistentVolumeClaim"), wantErrMsg: "failed to cleanup dogu pvcs"},
-		{name: "fail to cleanup component resources", funcs: failListOf("Secret"), wantErrMsg: "failed to cleanup component resources"},
+		{name: "fail to cleanup dogus", funcs: failListOf("Dogu"), cleanup: (*DefaultCleanupManager).CleanupDogus, wantErrMsg: "failed to cleanup dogus"},
+		{name: "fail to cleanup dogu pvcs", funcs: failListOf("PersistentVolumeClaim"), cleanup: (*DefaultCleanupManager).CleanupDogus, wantErrMsg: "failed to cleanup dogu pvcs"},
+		{name: "fail to cleanup component resources", funcs: failListOf("Secret"), cleanup: (*DefaultCleanupManager).CleanupComponents, wantErrMsg: "failed to cleanup component resources"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			k8sClient := newFakeClient(t, tt.funcs)
 
-			_, err := newTestManager(k8sClient).Cleanup(t.Context(), restoreState, backupv1.RestoreSpec{})
+			_, err := tt.cleanup(newTestManager(k8sClient), t.Context(), restoreState, backupv1.RestoreSpec{})
 
 			assert.ErrorIs(t, err, assert.AnError)
 			assert.ErrorContains(t, err, tt.wantErrMsg)
 		})
 	}
+}
+
+// The dogus and the component resources are cleaned up in separate phases, so neither may touch the other.
+func TestDefaultCleanupManager_CleanupPhasesAreIndependent(t *testing.T) {
+	restoreState := state.RestoreState{Kind: state.KindUnits, V3Dogus: []string{"redmine"}, Components: []string{"k8s-velero"}}
+	existingResources := func() []client.Object {
+		return []client.Object{newDogu("redmine"), doguPVC("redmine-data", "redmine"), componentResource("velero-config", "k8s-velero")}
+	}
+
+	t.Run("the dogu cleanup keeps the component resources", func(t *testing.T) {
+		k8sClient := newFakeClient(t, interceptor.Funcs{}, existingResources()...)
+
+		_, err := newTestManager(k8sClient).CleanupDogus(t.Context(), restoreState, backupv1.RestoreSpec{})
+
+		require.NoError(t, err)
+		assert.Empty(t, existingNames(t, k8sClient, doguGVK), "dogus")
+		assert.Empty(t, existingNames(t, k8sClient, pvcGVK), "pvcs")
+		assert.ElementsMatch(t, []string{"velero-config"}, existingNames(t, k8sClient, configMapGVK), "configmaps")
+	})
+
+	t.Run("the component cleanup keeps the dogus", func(t *testing.T) {
+		k8sClient := newFakeClient(t, interceptor.Funcs{}, existingResources()...)
+
+		_, err := newTestManager(k8sClient).CleanupComponents(t.Context(), restoreState, backupv1.RestoreSpec{})
+
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"redmine"}, existingNames(t, k8sClient, doguGVK), "dogus")
+		assert.ElementsMatch(t, []string{"redmine-data"}, existingNames(t, k8sClient, pvcGVK), "pvcs")
+		assert.Empty(t, existingNames(t, k8sClient, configMapGVK), "configmaps")
+	})
 }

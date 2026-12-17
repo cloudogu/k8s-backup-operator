@@ -41,6 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     are deleted, so that they cannot run later on. Once the ecosystem was
     touched, the workloads are recovered and the maintenance mode is deactivated before the restore fails.
 
+### Fixed
+- [#229] Delete the dogus before scaling down the components during the cleanup of a restore, because components
+  may be needed to complete the deletion of a dogu (e.g. an operator removing the finalizers of resources the dogu brought along)
+
 ## [v3.5.1] - 2026-09-22
 ### Changed
 - [#168] Update kubectl to fix CVE-2026-31789

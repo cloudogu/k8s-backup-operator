@@ -429,22 +429,44 @@ func (r *restoreReconciler) ensurePreparation(ctx context.Context, restore *k8sv
 		return r.reportFailedPreparation(ctx, restore, fmt.Errorf("failed to protect SAREs: %w", err))
 	}
 
-	var cleanupDone bool
-	if cleanupDone, err = r.cleanup.Cleanup(ctx, restoreState, restore.Spec); err != nil {
+	// Phase 1: dogus.
+	// The components keep running during this phase, because they may be needed to complete the deletion
+	// of a dogu (e.g. an operator removing the finalizers of resources the dogu brought along).
+	dogusDone, err := r.cleanup.CleanupDogus(ctx, restoreState, restore.Spec)
+	if err != nil {
 		r.recorder.Eventf(restore, nil, corev1.EventTypeWarning, ReasonCleanupFailed, actionPrepareRestore, "Cleanup before restore failed")
-		return r.reportFailedPreparation(ctx, restore, fmt.Errorf("failed to cleanup before restore: %w", err))
+		return r.reportFailedPreparation(ctx, restore, fmt.Errorf("failed to cleanup dogus before restore: %w", err))
 	}
 
-	// We do scale-down after cleanup to avoid drift-detection in the dogu operator scaling the resources up again.
-	if err := r.scaleManager.ScaleDown(ctx, restoredV3Dogus, restoredComponents); err != nil {
-		return r.reportFailedPreparation(ctx, restore, fmt.Errorf("failed to scale down workloads before restore: %w", err))
+	// We do the scale-down after the cleanup to avoid the drift-detection in the dogu operator scaling the resources up again.
+	if err := r.scaleManager.ScaleDown(ctx, restoredV3Dogus, nil); err != nil {
+		return r.reportFailedPreparation(ctx, restore, fmt.Errorf("failed to scale down dogus before restore: %w", err))
 	}
-	logging.Info(ctx, "scaled down the workloads")
+	logging.Info(ctx, "scaled down the dogus")
 
 	// If a workload is annotated with helm.sh/resource-policy=keep, we need to scale down in order to delete the PVC.
 	// That's why we need this check after the scale-down.
-	if !cleanupDone {
-		logging.Debug(ctx, "Requeuing restore reconciliation", "reason", "the restore preparation is not yet done")
+	if !dogusDone {
+		logging.Debug(ctx, "Requeuing restore reconciliation", "reason", "the dogu cleanup is not yet done")
+		return restore, retryAfter(r.requeueDelay)
+	}
+
+	// Phase 2: components.
+	// The components are scaled down before their resources are deleted, so that their pvcs are no longer in use
+	// and a running component does not recreate a deleted resource which would then be skipped by the restore.
+	if err := r.scaleManager.ScaleDown(ctx, nil, restoredComponents); err != nil {
+		return r.reportFailedPreparation(ctx, restore, fmt.Errorf("failed to scale down components before restore: %w", err))
+	}
+	logging.Info(ctx, "scaled down the components")
+
+	componentsDone, err := r.cleanup.CleanupComponents(ctx, restoreState, restore.Spec)
+	if err != nil {
+		r.recorder.Eventf(restore, nil, corev1.EventTypeWarning, ReasonCleanupFailed, actionPrepareRestore, "Cleanup before restore failed")
+		return r.reportFailedPreparation(ctx, restore, fmt.Errorf("failed to cleanup components before restore: %w", err))
+	}
+
+	if !componentsDone {
+		logging.Debug(ctx, "Requeuing restore reconciliation", "reason", "the component cleanup is not yet done")
 		return restore, retryAfter(r.requeueDelay)
 	}
 

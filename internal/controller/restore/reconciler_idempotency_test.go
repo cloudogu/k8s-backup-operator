@@ -99,9 +99,11 @@ func TestTheWorkflowRunsToSuccessOneStagePerReconciliationWithoutBlocking(t *tes
 	maintenanceMock.EXPECT().Activate(t.Context(), mock.Anything, false).Return(nil).Once()
 	maintenanceMock.EXPECT().Deactivate(t.Context(), false).Return(nil).Twice()
 	cleanupMock := newMockCleanupManager(t)
-	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupDogus(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupComponents(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
 	scaleMock := newMockScaleManager(t)
-	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Once()
+	// once for the dogus and once for the components
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Twice()
 	scaleMock.EXPECT().ScaleUp(t.Context()).Return(nil).Times(5)
 	scaleMock.EXPECT().AreWorkloadsReady(t.Context()).Return(true, nil).Times(4)
 	scaleMock.EXPECT().FinalizeScaleUp(t.Context()).Return(nil).Times(3)
@@ -205,10 +207,12 @@ func TestARestoreInterruptedBeforeItsChildRepeatsThePreparationAndThenStartsTheP
 	maintenanceMock.EXPECT().Activate(t.Context(), mock.Anything, false).Return(nil).Once()
 	maintenanceMock.EXPECT().GetStatus(t.Context()).Return(repository.MaintenanceModeDescription{}, true, nil)
 	cleanupMock := newMockCleanupManager(t)
-	cleanupMock.EXPECT().Cleanup(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupDogus(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
+	cleanupMock.EXPECT().CleanupComponents(t.Context(), mock.Anything, mock.Anything).Return(true, nil).Once()
 	// No ScaleUp expectation: recovering the workloads before the provider ran would fail here.
 	scaleMock := newMockScaleManager(t)
-	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Once()
+	// once for the dogus and once for the components
+	scaleMock.EXPECT().ScaleDown(t.Context(), []string(nil), []string(nil)).Return(nil).Twice()
 	sareProtectorMock := newMockSareProtector(t)
 	sareProtectorMock.EXPECT().ProtectSARE(t.Context(), mock.Anything, mock.Anything).Return(nil).Once()
 	recorderMock := newMockEventRecorder(t)
