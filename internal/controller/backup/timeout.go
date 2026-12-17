@@ -185,7 +185,7 @@ func (c *defaultReconciler) ensureBackupIsCanceledAfterTimeWindowExpired(ctx con
 			})
 		})
 		if patchErr != nil {
-			return Abort, fmt.Errorf("patch status to mark the canceled condition as 'time window not expired'")
+			return Abort, fmt.Errorf("patch status of backup %s to mark the canceled condition as 'time window not expired': %w", backup.Name, err)
 		}
 		return Next, nil
 	}
@@ -307,7 +307,7 @@ func (c *defaultReconciler) writeCanceledStatusAndRetry(ctx context.Context, bac
 			Message: "The time window expired. Some provider backups might still run and backup inconsistent state.",
 		})
 	}); err != nil {
-		return Abort, fmt.Errorf("patch status to mark the canceled condition as 'time window expired'")
+		return Abort, fmt.Errorf("patch status of backup %s to mark the canceled condition as 'time window expired': %w", backup.Name, err)
 	}
 
 	logging.Info(ctx, "canceled the backup", "reason", "the time window expired")
