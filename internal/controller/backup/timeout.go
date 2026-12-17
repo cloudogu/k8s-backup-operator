@@ -7,6 +7,7 @@ import (
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
 	"github.com/cloudogu/k8s-backup-operator/internal/controller/backup/state"
 	"github.com/cloudogu/k8s-backup-operator/internal/logging"
+	veleroprovider "github.com/cloudogu/k8s-backup-operator/internal/provider/velero"
 	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -209,8 +210,9 @@ func (c *defaultReconciler) handleTimeWindowExpired(ctx context.Context, backup 
 	for _, providerBackup := range providerBackupList.Items {
 		if providerBackup.Status.StartTimestamp.IsZero() {
 			logging.Debug(ctx, "provider backup has not started yet, deleting", "providerBackup", providerBackup.Name)
-			err := c.client.Delete(ctx, &providerBackup)
+			_, err := veleroprovider.CreateVeleroDeleteBackupRequestIfNotExists(ctx, c.client, &providerBackup)
 			if err != nil {
+				c.recorder.Eventf(backup, &providerBackup, corev1.EventTypeWarning, reasonProviderBackupDeletionFailed, actionDeleteProviderBackup, "Failed to create provider delete request for cancelled backup")
 				return Abort, fmt.Errorf("delete not started cancelled provider backup %s: %w", providerBackup.Name, err)
 			}
 		}
