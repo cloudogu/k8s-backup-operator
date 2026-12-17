@@ -53,7 +53,7 @@ func TestControllerReconcileStageOrder(t *testing.T) {
 
 	ignoreStages := []string{
 		"ensureOrphanedBackupDeleted",
-		"ensureCanceledProviderBackupDeleted",
+		"ensureCanceledProviderBackupStatus",
 	}
 
 	deleteStages := []string{
@@ -255,7 +255,7 @@ func recordStages(reconcilerMock *mockReconciler, executed *[]string) {
 	expecter.ensureBackupLeaseReleased(mock.Anything, mock.Anything).RunAndReturn(record("ensureBackupLeaseReleased")).Maybe()
 	expecter.ensureProviderBackupDeleted(mock.Anything, mock.Anything).RunAndReturn(record("ensureProviderBackupDeleted")).Maybe()
 	expecter.ensureOrphanedBackupDeleted(mock.Anything, mock.Anything).RunAndReturn(record("ensureOrphanedBackupDeleted")).Maybe()
-	expecter.ensureCanceledProviderBackupDeleted(mock.Anything, mock.Anything).RunAndReturn(record("ensureCanceledProviderBackupDeleted")).Maybe()
+	expecter.ensureCanceledProviderBackupStatus(mock.Anything, mock.Anything).RunAndReturn(record("ensureCanceledProviderBackupStatus")).Maybe()
 	expecter.ensureVeleroStatusSynced(mock.Anything, mock.Anything).RunAndReturn(record("ensureVeleroStatusSynced")).Maybe()
 	expecter.ensureConditionsInitialized(mock.Anything, mock.Anything).RunAndReturn(record("ensureConditionsInitialized")).Maybe()
 	expecter.ensureBackupMetadata(mock.Anything, mock.Anything).RunAndReturn(record("ensureBackupMetadata")).Maybe()
@@ -371,8 +371,6 @@ func TestRequiredOperationForSynchronizedBackup(t *testing.T) {
 
 // The maintenance gateway mock has no expectations, so any call to it fails the test.
 func TestControllerReconcileDoesNotStealTheMaintenanceMode(t *testing.T) {
-	ctx := context.Background()
-
 	// Backup A is running: it owns the lease and therefore the active maintenance mode.
 	newRunningBackupWithLease := func() (*backupv1.Backup, client.Object) {
 		runningBackup := newBackupForTest("ns", "running-backup")
@@ -387,10 +385,12 @@ func TestControllerReconcileDoesNotStealTheMaintenanceMode(t *testing.T) {
 			WithStatusSubresource(completedBackup).
 			Build()
 		maintenanceGatewayMock := newMockMaintenanceGateway(t)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		mockGetter.EXPECT().GetRetryLimit(t.Context()).Return(30*time.Minute, nil)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero", mockGetter)
 		controller := NewController(fakeClient, reconciler, requeueAfterTest)
 
-		result, err := controller.Reconcile(ctx, newReconcilerRequest("ns", "completed-backup"))
+		result, err := controller.Reconcile(t.Context(), newReconcilerRequest("ns", "completed-backup"))
 		require.NoError(t, err)
 		assert.Equal(t, ctrl.Result{}, result)
 
@@ -405,10 +405,11 @@ func TestControllerReconcileDoesNotStealTheMaintenanceMode(t *testing.T) {
 			WithStatusSubresource(canceledBackup).
 			Build()
 		maintenanceGatewayMock := newMockMaintenanceGateway(t)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero", mockGetter)
 		controller := NewController(fakeClient, reconciler, requeueAfterTest)
 
-		_, err := controller.Reconcile(ctx, newReconcilerRequest("ns", "canceled-backup"))
+		_, err := controller.Reconcile(t.Context(), newReconcilerRequest("ns", "canceled-backup"))
 		require.NoError(t, err)
 
 		assertBackupLeaseStillHeldBy(t, fakeClient, runningBackup)
@@ -416,7 +417,7 @@ func TestControllerReconcileDoesNotStealTheMaintenanceMode(t *testing.T) {
 		// The finalization still has to close the canceled run, otherwise it stays in the finalize
 		// branch forever and re-enters this stage on every operator restart.
 		stored := &backupv1.Backup{}
-		require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(canceledBackup), stored))
+		require.NoError(t, fakeClient.Get(t.Context(), client.ObjectKeyFromObject(canceledBackup), stored))
 		succeeded := meta.FindStatusCondition(stored.Status.Conditions, backupv1.ConditionSucceeded)
 		require.NotNil(t, succeeded)
 		assert.Equal(t, metav1.ConditionFalse, succeeded.Status)
@@ -431,24 +432,25 @@ func TestControllerReconcileDoesNotStealTheMaintenanceMode(t *testing.T) {
 			WithStatusSubresource(deletedBackup).
 			Build()
 		maintenanceGatewayMock := newMockMaintenanceGateway(t)
-		maintenanceGatewayMock.EXPECT().isMaintenanceModeActive(ctx).Return(true, nil)
-		maintenanceGatewayMock.EXPECT().deactivateMaintenanceMode(ctx).RunAndReturn(func(ctx context.Context) error {
+		maintenanceGatewayMock.EXPECT().isMaintenanceModeActive(t.Context()).Return(true, nil)
+		maintenanceGatewayMock.EXPECT().deactivateMaintenanceMode(t.Context()).RunAndReturn(func(ctx context.Context) error {
 			// The lease is what proves ownership of the maintenance mode, so it must still be held
 			// while the maintenance mode is switched off.
 			assertBackupLeaseStillHeldBy(t, fakeClient, deletedBackup)
 			return nil
 		})
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero", mockGetter)
 		controller := NewController(fakeClient, reconciler, requeueAfterTest)
 
-		_, err := controller.Reconcile(ctx, newReconcilerRequest("ns", "deleted-backup"))
+		_, err := controller.Reconcile(t.Context(), newReconcilerRequest("ns", "deleted-backup"))
 		require.NoError(t, err)
 
 		assertBackupLeaseReleased(t, fakeClient, deletedBackup)
 
 		// No provider backup exists, so the deletion path removes the finalizer and the Backup is gone.
 		stored := &backupv1.Backup{}
-		err = fakeClient.Get(ctx, client.ObjectKeyFromObject(deletedBackup), stored)
+		err = fakeClient.Get(t.Context(), client.ObjectKeyFromObject(deletedBackup), stored)
 		assert.Error(t, err, "expected the backup to be gone after its finalizer was removed")
 	})
 
@@ -460,16 +462,17 @@ func TestControllerReconcileDoesNotStealTheMaintenanceMode(t *testing.T) {
 			WithStatusSubresource(deletedBackup).
 			Build()
 		maintenanceGatewayMock := newMockMaintenanceGateway(t)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero", mockGetter)
 		controller := NewController(fakeClient, reconciler, requeueAfterTest)
 
-		_, err := controller.Reconcile(ctx, newReconcilerRequest("ns", "deleted-backup"))
+		_, err := controller.Reconcile(t.Context(), newReconcilerRequest("ns", "deleted-backup"))
 		require.NoError(t, err)
 
 		assertBackupLeaseStillHeldBy(t, fakeClient, runningBackup)
 		// backup is gone
 		stored := &backupv1.Backup{}
-		err = fakeClient.Get(ctx, client.ObjectKeyFromObject(deletedBackup), stored)
+		err = fakeClient.Get(t.Context(), client.ObjectKeyFromObject(deletedBackup), stored)
 		assert.Error(t, err, "expected the backup to be gone after its finalizer was removed")
 	})
 
@@ -481,18 +484,19 @@ func TestControllerReconcileDoesNotStealTheMaintenanceMode(t *testing.T) {
 			WithStatusSubresource(finishedBackup).
 			Build()
 		maintenanceGatewayMock := newMockMaintenanceGateway(t)
-		maintenanceGatewayMock.EXPECT().isMaintenanceModeActive(ctx).Return(true, nil)
-		maintenanceGatewayMock.EXPECT().deactivateMaintenanceMode(ctx).Return(nil)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero", 30*time.Minute)
+		maintenanceGatewayMock.EXPECT().isMaintenanceModeActive(t.Context()).Return(true, nil)
+		maintenanceGatewayMock.EXPECT().deactivateMaintenanceMode(t.Context()).Return(nil)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero", mockGetter)
 		controller := NewController(fakeClient, reconciler, requeueAfterTest)
 
-		_, err := controller.Reconcile(ctx, newReconcilerRequest("ns", "finished-backup"))
+		_, err := controller.Reconcile(t.Context(), newReconcilerRequest("ns", "finished-backup"))
 		require.NoError(t, err)
 
 		assertBackupLeaseReleased(t, fakeClient, finishedBackup)
 
 		stored := &backupv1.Backup{}
-		require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(finishedBackup), stored))
+		require.NoError(t, fakeClient.Get(t.Context(), client.ObjectKeyFromObject(finishedBackup), stored))
 		succeeded := meta.FindStatusCondition(stored.Status.Conditions, backupv1.ConditionSucceeded)
 		require.NotNil(t, succeeded)
 		assert.Equal(t, metav1.ConditionTrue, succeeded.Status)

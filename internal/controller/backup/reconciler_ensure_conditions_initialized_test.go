@@ -3,7 +3,6 @@ package backup
 import (
 	"context"
 	"testing"
-	"time"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
 	"github.com/cloudogu/k8s-backup-operator/internal/conditions"
@@ -21,7 +20,8 @@ func TestEnsureConditionsInitialized(t *testing.T) {
 		backup := newBackupForTest("ns", "backup")
 		patches := 0
 		fakeClient := newFakeClientForEnsureConditionsInitializedTest(t, backup, &patches, nil)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureConditionsInitialized(context.Background(), backup)
 
@@ -43,7 +43,8 @@ func TestEnsureConditionsInitialized(t *testing.T) {
 	t.Run("It should not reset a condition a stage already resolved", func(t *testing.T) {
 		backup := withCondition(newBackupForTest("ns", "backup"), backupv1.ConditionPrepared, metav1.ConditionTrue)
 		fakeClient := newFakeClientForEnsureConditionsInitializedTest(t, backup, new(int), nil)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureConditionsInitialized(context.Background(), backup)
 
@@ -67,7 +68,8 @@ func TestEnsureConditionsInitialized(t *testing.T) {
 		}
 		patches := 0
 		fakeClient := newFakeClientForEnsureConditionsInitializedTest(t, backup, &patches, nil)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureConditionsInitialized(context.Background(), backup)
 
@@ -80,7 +82,8 @@ func TestEnsureConditionsInitialized(t *testing.T) {
 		backup := newBackupForTest("ns", "backup")
 		patchErr := errors.NewInternalError(assert.AnError)
 		fakeClient := newFakeClientForEnsureConditionsInitializedTest(t, backup, new(int), patchErr)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureConditionsInitialized(context.Background(), backup)
 

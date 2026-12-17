@@ -26,7 +26,8 @@ func TestReconcilerEnsureProviderBackupDeleted(t *testing.T) {
 			WithObjects(backup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		require.True(t, backup.DeletionTimestamp.IsZero())
 
@@ -60,7 +61,8 @@ func TestReconcilerEnsureProviderBackupDeleted(t *testing.T) {
 				},
 			}).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureProviderBackupDeleted(context.Background(), backup)
 
@@ -102,7 +104,8 @@ func TestReconcilerEnsureProviderBackupDeleted(t *testing.T) {
 				},
 			}).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureProviderBackupDeleted(context.Background(), backup)
 
@@ -126,10 +129,8 @@ func TestReconcilerEnsureProviderBackupDeleted(t *testing.T) {
 		backup := newDeletedBackupForReconcilerTest("ns", "backup")
 		veleroBackup := newVeleroBackupForReconcilerTest("ns", "backup", velerov1.BackupPhaseCompleted)
 		deleteBackupRequest := &velerov1.DeleteBackupRequest{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: backup.Namespace,
-				Name:      backup.Name,
-			},
+			Namespace: backup.Namespace,
+			Name:      backup.Name,
 		}
 		var patchStatusCallCount = 0
 		var createDeleteBackupRequestCallCount = 0
@@ -149,7 +150,8 @@ func TestReconcilerEnsureProviderBackupDeleted(t *testing.T) {
 				},
 			}).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureProviderBackupDeleted(context.Background(), backup)
 
@@ -164,7 +166,7 @@ func TestReconcilerEnsureProviderBackupDeleted(t *testing.T) {
 	t.Run("If the velero backup is in progress, remove an existing deletion request and wait for completion", func(t *testing.T) {
 		backup := newDeletedBackupForReconcilerTest("ns", "backup")
 		veleroBackup := newVeleroBackupForReconcilerTest("ns", "backup", velerov1.BackupPhaseInProgress)
-		deleteBackupRequest := &velerov1.DeleteBackupRequest{ObjectMeta: metav1.ObjectMeta{Namespace: backup.Namespace, Name: backup.Name}}
+		deleteBackupRequest := &velerov1.DeleteBackupRequest{Namespace: backup.Namespace, Name: backup.Name}
 		var createCallCount int
 		var deleteCallCount int
 		fakeClient := newFakeClientBuilder(t).
@@ -184,7 +186,8 @@ func TestReconcilerEnsureProviderBackupDeleted(t *testing.T) {
 					return client.Delete(ctx, obj, opts...)
 				},
 			}).Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureProviderBackupDeleted(context.Background(), backup)
 
@@ -196,7 +199,7 @@ func TestReconcilerEnsureProviderBackupDeleted(t *testing.T) {
 		require.NotNil(t, deletingCondition)
 		assert.Equal(t, metav1.ConditionTrue, deletingCondition.Status)
 		assert.Equal(t, reasonWaitingForProviderBackupCompletion, deletingCondition.Reason)
-		assert.Contains(t, deletingCondition.Message, "InProgress")
+		assert.Contains(t, deletingCondition.Message, "Waiting for the following provider backups to complete before deleting them: [backup]")
 	})
 
 	t.Run("If retrieving the Velero backup resource failed, abort.", func(t *testing.T) {
@@ -211,7 +214,8 @@ func TestReconcilerEnsureProviderBackupDeleted(t *testing.T) {
 			}).
 			Build()
 
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureProviderBackupDeleted(context.Background(), backup)
 
@@ -235,7 +239,8 @@ func TestReconcilerEnsureProviderBackupDeleted(t *testing.T) {
 			}).
 			Build()
 
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureProviderBackupDeleted(context.Background(), backup)
 
@@ -259,7 +264,8 @@ func TestReconcilerEnsureProviderBackupDeleted(t *testing.T) {
 			}).
 			Build()
 
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureProviderBackupDeleted(context.Background(), backup)
 
@@ -281,7 +287,8 @@ func TestReconcilerEnsureProviderBackupDeleted(t *testing.T) {
 			}).
 			Build()
 
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureProviderBackupDeleted(context.Background(), backup)
 
@@ -306,7 +313,7 @@ func TestReconcilerReportsDeletionProgress(t *testing.T) {
 		}}
 		veleroBackup := newVeleroBackupForReconcilerTest("ns", "backup", velerov1.BackupPhaseCompleted)
 		deleteRequest := &velerov1.DeleteBackupRequest{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "backup"},
+			Namespace: "ns", Name: "backup",
 			Status: velerov1.DeleteBackupRequestStatus{
 				Phase:  velerov1.DeleteBackupRequestPhaseInProgress,
 				Errors: []string{"provider error"},
@@ -318,7 +325,8 @@ func TestReconcilerReportsDeletionProgress(t *testing.T) {
 			Build()
 		clock := NewMockClock(t)
 		clock.EXPECT().Now().Return(deletionStart.Add(2 * time.Minute)).Once()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, clock, "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, clock, "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureProviderBackupDeleted(context.Background(), backup)
 
@@ -327,7 +335,7 @@ func TestReconcilerReportsDeletionProgress(t *testing.T) {
 
 		deletingCondition := meta.FindStatusCondition(backup.Status.Conditions, backupv1.ConditionDeleting)
 		require.NotNil(t, deletingCondition)
-		assert.Equal(t, "Backup is deleting (phase: InProgress, running for 2m)", deletingCondition.Message)
+		assert.Equal(t, "Provider backup backup is deleting (phase: InProgress)", deletingCondition.Message)
 	})
 }
 
@@ -336,8 +344,8 @@ func TestReconcilerRetriesProcessedDeletionRequest(t *testing.T) {
 		backup := newDeletedBackupForReconcilerTest("ns", "backup")
 		veleroBackup := newVeleroBackupForReconcilerTest("ns", "backup", velerov1.BackupPhaseCompleted)
 		deleteRequest := &velerov1.DeleteBackupRequest{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "backup"},
-			Spec:       velerov1.DeleteBackupRequestSpec{BackupName: "backup"},
+			Namespace: "ns", Name: "backup",
+			Spec: velerov1.DeleteBackupRequestSpec{BackupName: "backup"},
 			Status: velerov1.DeleteBackupRequestStatus{
 				Phase:  phase,
 				Errors: []string{"backup not found"},
@@ -361,7 +369,8 @@ func TestReconcilerRetriesProcessedDeletionRequest(t *testing.T) {
 
 	t.Run("If the delete request was processed but the velero backup still exists, delete the request and retry", func(t *testing.T) {
 		backup, fakeClient := newProcessedDeleteRequestScenario(t, velerov1.DeleteBackupRequestPhaseProcessed)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureProviderBackupDeleted(context.Background(), backup)
 
@@ -373,13 +382,14 @@ func TestReconcilerRetriesProcessedDeletionRequest(t *testing.T) {
 		require.NotNil(t, deletingCondition)
 		assert.Equal(t, metav1.ConditionTrue, deletingCondition.Status)
 		assert.Equal(t, reasonProviderBackupDeletionRetried, deletingCondition.Reason)
-		assert.Equal(t, "The provider processed the deletion request without deleting the backup (provider errors: backup not found)", deletingCondition.Message)
+		assert.Equal(t, "The provider processed the deletion request for backup without deleting the backup (provider errors: backup not found)", deletingCondition.Message)
 	})
 
 	t.Run("If the delete request is not processed yet, keep waiting for it", func(t *testing.T) {
 		for _, phase := range []velerov1.DeleteBackupRequestPhase{"", velerov1.DeleteBackupRequestPhaseNew, velerov1.DeleteBackupRequestPhaseInProgress} {
 			backup, fakeClient := newProcessedDeleteRequestScenario(t, phase)
-			reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+			mockGetter := newMockRetryTimeLimitGetter(t)
+			reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 			nextAction, err := reconciler.ensureProviderBackupDeleted(context.Background(), backup)
 

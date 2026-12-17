@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
 	"github.com/cloudogu/k8s-backup-operator/internal/controller/backup/state"
@@ -34,7 +33,8 @@ func TestReconcilerEnsureProviderBackupCompleted(t *testing.T) {
 				return client.List(ctx, list, opts...)
 			}}).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 		stateCollector := newMockBackupStateCollector(t)
 		reconciler.stateCollector = stateCollector
 
@@ -52,7 +52,8 @@ func TestReconcilerEnsureProviderBackupCompleted(t *testing.T) {
 			WithObjects(backup, veleroBackup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 		stateCollector := newMockBackupStateCollector(t)
 		stateCollector.EXPECT().Collect(t.Context(), backup).Return(state.BackupState{}, assert.AnError)
 		reconciler.stateCollector = stateCollector
@@ -74,7 +75,8 @@ func TestReconcilerEnsureProviderBackupCompleted(t *testing.T) {
 			WithObjects(backup, veleroBackup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 		stateCollector := newMockBackupStateCollector(t)
 		stateCollector.EXPECT().Collect(t.Context(), backup).
 			Return(state.BackupState{
@@ -98,7 +100,8 @@ func TestReconcilerEnsureProviderBackupCompleted(t *testing.T) {
 			WithObjects(backup, veleroBackup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 		stateCollector := newMockBackupStateCollector(t)
 		stateCollector.EXPECT().Collect(t.Context(), backup).
 			Return(state.BackupState{
@@ -143,7 +146,8 @@ func TestReconcilerEnsureProviderBackupCompleted(t *testing.T) {
 					return assert.AnError
 				}}).
 				Build()
-			reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+			mockGetter := newMockRetryTimeLimitGetter(t)
+			reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 			stateCollector := newMockBackupStateCollector(t)
 			stateCollector.EXPECT().Collect(t.Context(), backup).
 				Return(state.BackupState{
@@ -169,7 +173,8 @@ func TestReconcilerEnsureProviderBackupCompleted(t *testing.T) {
 			WithObjects(backup, veleroBackup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 		stateCollector := newMockBackupStateCollector(t)
 		stateCollector.EXPECT().Collect(t.Context(), backup).
 			Return(state.BackupState{
@@ -469,7 +474,8 @@ func TestReconcilerEnsureProviderBackupCompleted(t *testing.T) {
 				WithLists(tt.veleroBackups).
 				WithStatusSubresource(backup).
 				Build()
-			reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
+			mockGetter := newMockRetryTimeLimitGetter(t)
+			reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 			stateCollector := newMockBackupStateCollector(t)
 			stateCollector.EXPECT().Collect(t.Context(), backup).
 				Return(tt.backupState, nil)

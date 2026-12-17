@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	k8sv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
@@ -58,7 +57,7 @@ func TestCreateVeleroUnitBackupResource(t *testing.T) {
 }
 
 func TestCreateVeleroDeleteBackupRequestIfNotExists(t *testing.T) {
-	backup := &k8sv1.Backup{Name: testBackup, Namespace: testNamespace}
+	backup := &velerov1.Backup{Name: testBackup, Namespace: testNamespace}
 
 	t.Run("creates a missing request", func(t *testing.T) {
 		writes := &writeCounter{}
