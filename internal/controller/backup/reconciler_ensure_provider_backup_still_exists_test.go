@@ -27,7 +27,7 @@ func TestReconcilerensureOrphanedBackupDeleted(t *testing.T) {
 	t.Run("Delete the backup when its provider backup is gone", func(t *testing.T) {
 		backup := backupWithStartedProviderBackup("ns", "backup")
 		fakeClient := newFakeClientBuilder(t).WithObjects(backup).Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureOrphanedBackupDeleted(context.Background(), backup)
 
@@ -42,7 +42,7 @@ func TestReconcilerensureOrphanedBackupDeleted(t *testing.T) {
 		backup := backupWithStartedProviderBackup("ns", "backup")
 		veleroBackup := newVeleroBackupForReconcilerTest("ns", "backup", velerov1.BackupPhaseCompleted)
 		fakeClient := newFakeClientBuilder(t).WithObjects(backup, veleroBackup).Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureOrphanedBackupDeleted(context.Background(), backup)
 
@@ -56,7 +56,7 @@ func TestReconcilerensureOrphanedBackupDeleted(t *testing.T) {
 		backup := backupWithStartedProviderBackup("ns", backupName)
 		veleroBackup := newUnitVeleroBackupForReconcilerTest("ns", "backup-dogux", backupName, velerov1.BackupPhaseCompleted)
 		fakeClient := newFakeClientBuilder(t).WithObjects(backup, veleroBackup).Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureOrphanedBackupDeleted(context.Background(), backup)
 
@@ -87,7 +87,7 @@ func TestReconcilerensureOrphanedBackupDeleted(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				backup := backupWithStartedProviderBackup("ns", "backup")
 				fakeClient := newFakeClientBuilder(t).WithObjects(backup, tt.veleroBackup).Build()
-				reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+				reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 				nextAction, err := reconciler.ensureOrphanedBackupDeleted(context.Background(), backup)
 
@@ -104,7 +104,7 @@ func TestReconcilerensureOrphanedBackupDeleted(t *testing.T) {
 		backup := newBackupForTest("ns", "backup")
 		require.True(t, backup.Status.StartTimestamp.IsZero())
 		fakeClient := newFakeClientBuilder(t).WithObjects(backup).Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureOrphanedBackupDeleted(context.Background(), backup)
 
@@ -122,7 +122,7 @@ func TestReconcilerensureOrphanedBackupDeleted(t *testing.T) {
 			Reason: reasonTimeWindowExpiredBackupInProgress,
 		})
 		fakeClient := newFakeClientBuilder(t).WithObjects(backup).Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureOrphanedBackupDeleted(context.Background(), backup)
 
@@ -136,7 +136,7 @@ func TestReconcilerensureOrphanedBackupDeleted(t *testing.T) {
 		backup := backupWithStartedProviderBackup("ns", "backup")
 		counter := &callCounter{veleroBackupListCount: 1, veleroBackupListCallError: assert.AnError}
 		fakeClient := newFakeClientBuilderWithCounter(t, counter).WithObjects(backup).Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureOrphanedBackupDeleted(context.Background(), backup)
 

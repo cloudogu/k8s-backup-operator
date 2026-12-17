@@ -452,7 +452,7 @@ func (_c *mockReconciler_ensureBackupRunCompleted_Call) RunAndReturn(run func(ct
 }
 
 // ensureCanceledProviderBackupDeleted provides a mock function for the type mockReconciler
-func (_mock *mockReconciler) ensureCanceledProviderBackupDeleted(ctx context.Context, backup *v1.Backup) (action, error) {
+func (_mock *mockReconciler) ensureCanceledProviderBackupStatus(ctx context.Context, backup *v1.Backup) (action, error) {
 	ret := _mock.Called(ctx, backup)
 
 	if len(ret) == 0 {

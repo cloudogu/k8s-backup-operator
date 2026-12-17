@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
 	"github.com/cloudogu/k8s-backup-operator/internal/leases"
@@ -24,7 +25,7 @@ func TestBackupLease(t *testing.T) {
 		backup := newBackupForTest("ns", "backup")
 		backup.UID = types.UID("backup-uid")
 		k8sClient := newFakeClientBuilder(t).WithObjects(backup).Build()
-		reconciler := NewReconciler(k8sClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(k8sClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureActiveBackupLease(ctx, backup)
 		require.NoError(t, err)
@@ -50,7 +51,7 @@ func TestBackupLease(t *testing.T) {
 		}}
 		lease := leases.NewLease("ns", leases.DefaultName, restoreHolder, "Restore")
 		k8sClient := newFakeClientBuilder(t).WithObjects(backup, lease).Build()
-		reconciler := NewReconciler(k8sClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(k8sClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureActiveBackupLease(ctx, backup)
 		require.NoError(t, err)
@@ -69,7 +70,7 @@ func TestBackupLease(t *testing.T) {
 		waitingBackup.UID = types.UID("waiting-backup-uid")
 		lease := leases.NewLease("ns", leases.DefaultName, canceledBackup, backupLeaseHolderKind)
 		k8sClient := newFakeClientBuilder(t).WithObjects(canceledBackup, waitingBackup, lease).Build()
-		reconciler := NewReconciler(k8sClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(k8sClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureActiveBackupLease(ctx, waitingBackup)
 
@@ -85,7 +86,7 @@ func TestBackupLease(t *testing.T) {
 		backup.UID = types.UID("backup-uid")
 		lease := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: leases.DefaultName}}
 		k8sClient := newFakeClientBuilder(t).WithObjects(backup, lease).Build()
-		reconciler := NewReconciler(k8sClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(k8sClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureActiveBackupLease(ctx, backup)
 
@@ -100,7 +101,7 @@ func TestBackupLease(t *testing.T) {
 				return errors.New("get failed")
 			},
 		}).Build()
-		reconciler := NewReconciler(k8sClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(k8sClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureActiveBackupLease(ctx, backup)
 
@@ -110,7 +111,7 @@ func TestBackupLease(t *testing.T) {
 
 	t.Run("rejects an unknown acquisition state", func(t *testing.T) {
 		backup := newBackupForTest("ns", "backup")
-		reconciler := NewReconciler(nil, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(nil, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.backupLeaseAction(ctx, backup, leases.Result{State: leases.State(99)}, nil)
 
@@ -124,7 +125,7 @@ func TestEnsureBackupLeaseReleased(t *testing.T) {
 
 	t.Run("keeps the lease and requeues while the backup is running", func(t *testing.T) {
 		backup := newBackupWithProviderSucceededStatusForReconcilerTest("ns", "backup", metav1.ConditionUnknown)
-		reconciler := NewReconciler(nil, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(nil, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureBackupLeaseReleased(ctx, backup)
 
@@ -146,7 +147,7 @@ func TestEnsureBackupLeaseReleased(t *testing.T) {
 			tt.backup.UID = types.UID("backup-uid")
 			lease := leases.NewLease("ns", leases.DefaultName, tt.backup, backupLeaseHolderKind)
 			k8sClient := newFakeClientBuilder(t).WithObjects(lease).Build()
-			reconciler := NewReconciler(k8sClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+			reconciler := NewReconciler(k8sClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 			nextAction, err := reconciler.ensureBackupLeaseReleased(ctx, tt.backup)
 
@@ -164,7 +165,7 @@ func TestEnsureBackupLeaseReleased(t *testing.T) {
 				return errors.New("get failed")
 			},
 		}).Build()
-		reconciler := NewReconciler(k8sClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(k8sClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureBackupLeaseReleased(ctx, backup)
 

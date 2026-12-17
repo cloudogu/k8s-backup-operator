@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"testing"
+	"time"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
 	"github.com/stretchr/testify/assert"
@@ -18,7 +19,7 @@ func TestReconcilerEnsureMaintenanceActivated(t *testing.T) {
 		maintenanceGatewayMock.EXPECT().
 			isMaintenanceModeActive(context.Background()).
 			Return(true, nil)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureMaintenanceActivated(context.Background(), backup)
 
@@ -40,7 +41,7 @@ func TestReconcilerEnsureMaintenanceActivated(t *testing.T) {
 		maintenanceGatewayMock.EXPECT().
 			activateMaintenanceMode(context.Background(), maintenanceModeTitle, maintenanceModeText).
 			Return(nil)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureMaintenanceActivated(context.Background(), backup)
 
@@ -63,7 +64,7 @@ func TestReconcilerEnsureMaintenanceActivated(t *testing.T) {
 		maintenanceGatewayMock.EXPECT().
 			isMaintenanceModeActive(context.Background()).
 			Return(false, assert.AnError)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureMaintenanceActivated(context.Background(), backup)
 
@@ -81,7 +82,7 @@ func TestReconcilerEnsureMaintenanceActivated(t *testing.T) {
 		maintenanceGatewayMock.EXPECT().
 			activateMaintenanceMode(context.Background(), maintenanceModeTitle, maintenanceModeText).
 			Return(assert.AnError)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), maintenanceGatewayMock, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureMaintenanceActivated(context.Background(), backup)
 

@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	v1 "k8s.io/client-go/kubernetes/typed/core/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const (
@@ -14,34 +16,40 @@ const (
 	retryTimeLimitKey = "retryTimeLimit"
 )
 
-type ConfigMapInterface interface {
-	v1.ConfigMapInterface
+type k8sClient interface {
+	client.Client
 }
 
 type getter struct {
-	configmapClient ConfigMapInterface
+	client    k8sClient
+	namespace string
 }
 
-func NewGetter(client ConfigMapInterface) Getter {
-	return &getter{configmapClient: client}
+func NewGetter(client client.Client, namespace string) Getter {
+	return &getter{client: client, namespace: namespace}
 }
 
 type Getter interface {
 	// GetRetryLimit returns the configuration value for the retrylimit as int.
-	GetRetryLimit(context.Context) (int, error)
+	GetRetryLimit(context.Context) (time.Duration, error)
 }
 
-func (g *getter) GetRetryLimit(ctx context.Context) (int, error) {
-	cm, err := g.configmapClient.Get(ctx, configMapName, metav1.GetOptions{})
+func (g *getter) GetRetryLimit(ctx context.Context) (time.Duration, error) {
+	configMap := &corev1.ConfigMap{}
+	err := g.client.Get(ctx, types.NamespacedName{Name: configMapName, Namespace: g.namespace}, configMap)
 	if err != nil {
-		return 0, fmt.Errorf("failed to get config map [%s]: %w", configMapName, err)
+		return 0, fmt.Errorf("get backup operator config map '%s/%s': %w", g.namespace, configMapName, err)
 	}
 
-	backupRetryTimeLimitStr := cm.Data[retryTimeLimitKey]
+	backupRetryTimeLimitStr, ok := configMap.Data[retryTimeLimitKey]
+	if !ok {
+		return 0, fmt.Errorf("read key '%s' from backup operator config map '%s'", retryTimeLimitKey, configMapName)
+	}
 
 	retryLimit, err := strconv.Atoi(backupRetryTimeLimitStr)
 	if err != nil {
-		return 0, fmt.Errorf("failed to convert [%s]: %w", backupRetryTimeLimitStr, err)
+		return 0, fmt.Errorf("convert backup retry limit from string '%s' to int: %w", backupRetryTimeLimitStr, err)
 	}
-	return retryLimit, nil
+
+	return time.Duration(retryLimit) * time.Minute, nil
 }

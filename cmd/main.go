@@ -296,7 +296,7 @@ func configureBackupReconcilers(k8sManager controllerManager, recorder eventReco
 	k8sClient := k8sManager.GetClient()
 	maintenanceModeAdapter := repository.NewMaintenanceModeAdapter("k8s-backup-operator", k8sClient, operatorConfig.Namespace)
 	maintenanceGateway := backupcontroller.NewMaintenanceGateway(maintenanceModeAdapter)
-	backupReconciler := backupcontroller.NewReconciler(k8sClient, recorder, maintenanceGateway, &operatortime.Clock{}, operatorConfig.BackupStorageName, operatorConfig.ProviderDeploymentName)
+	backupReconciler := backupcontroller.NewReconciler(k8sClient, recorder, maintenanceGateway, &operatortime.Clock{}, operatorConfig.BackupStorageName, operatorConfig.ProviderDeploymentName, operatorconfig.NewGetter(k8sClient, operatorConfig.Namespace))
 
 	requeueAfter := time.Duration(operatorConfig.RequeueTimeSeconds) * time.Second
 	backupController := backupcontroller.NewController(k8sClient, backupReconciler, requeueAfter)

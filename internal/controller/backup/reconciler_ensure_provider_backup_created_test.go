@@ -45,7 +45,7 @@ func newReconcilerForProviderBackupCreatedTest(t *testing.T, counter *callCounte
 		WithObjects(objects...).
 		WithStatusSubresource(&backupv1.Backup{}).
 		Build()
-	reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+	reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 	reconciler.stateCollector = collector
 	return reconciler, fakeClient
 }

@@ -45,9 +45,9 @@ func TestReconcilerEnsureCanceledProviderBackupDeleted(t *testing.T) {
 			WithObjects(backup, veleroBackup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
-		nextAction, err := reconciler.ensureCanceledProviderBackupDeleted(context.Background(), backup)
+		nextAction, err := reconciler.ensureCanceledProviderBackupStatus(context.Background(), backup)
 
 		assert.NoError(t, err)
 		assert.Equal(t, Next, nextAction)
@@ -63,9 +63,9 @@ func TestReconcilerEnsureCanceledProviderBackupDeleted(t *testing.T) {
 			WithStatusSubresource(backup).
 			Build()
 		recorder := events.NewFakeRecorder(10)
-		reconciler := NewReconciler(fakeClient, recorder, nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, recorder, nil, newRealClock(), "default", "velero", 30*time.Minute)
 
-		nextAction, err := reconciler.ensureCanceledProviderBackupDeleted(context.Background(), backup)
+		nextAction, err := reconciler.ensureCanceledProviderBackupStatus(context.Background(), backup)
 
 		assert.NoError(t, err)
 		assert.Equal(t, Next, nextAction, "a settled backup must not requeue forever")
@@ -80,7 +80,7 @@ func TestReconcilerEnsureCanceledProviderBackupDeleted(t *testing.T) {
 		assert.True(t, apierrors.IsNotFound(err), "there is nothing left to request a deletion for")
 
 		// second pass to verify the completion is reported only once
-		nextAction, err = reconciler.ensureCanceledProviderBackupDeleted(context.Background(), backup)
+		nextAction, err = reconciler.ensureCanceledProviderBackupStatus(context.Background(), backup)
 		assert.NoError(t, err)
 		assert.Equal(t, Next, nextAction)
 		require.Len(t, recorder.Events, 1, "the completed deletion must be reported only once")
@@ -92,7 +92,7 @@ func TestReconcilerEnsureCanceledProviderBackupDeleted(t *testing.T) {
 		meta.SetStatusCondition(&backup.Status.Conditions, metav1.Condition{
 			Type:   backupv1.ConditionCanceled,
 			Status: metav1.ConditionTrue,
-			Reason: reasonTimeWindowExpiredBackupNotStarted,
+			Reason: reasonTimeWindowExpired,
 		})
 		require.True(t, backup.Status.StartTimestamp.IsZero())
 		counter := &callCounter{}
@@ -100,9 +100,9 @@ func TestReconcilerEnsureCanceledProviderBackupDeleted(t *testing.T) {
 			WithObjects(backup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
-		nextAction, err := reconciler.ensureCanceledProviderBackupDeleted(context.Background(), backup)
+		nextAction, err := reconciler.ensureCanceledProviderBackupStatus(context.Background(), backup)
 
 		assert.NoError(t, err)
 		assert.Equal(t, Next, nextAction)
@@ -117,9 +117,9 @@ func TestReconcilerEnsureCanceledProviderBackupDeleted(t *testing.T) {
 			WithObjects(backup, veleroBackup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
-		nextAction, err := reconciler.ensureCanceledProviderBackupDeleted(context.Background(), backup)
+		nextAction, err := reconciler.ensureCanceledProviderBackupStatus(context.Background(), backup)
 
 		assert.NoError(t, err)
 		assert.Equal(t, Retry, nextAction, "the deletion of the provider backup has to be followed up on")
@@ -142,9 +142,9 @@ func TestReconcilerEnsureCanceledProviderBackupDeleted(t *testing.T) {
 			WithObjects(backup, veleroBackup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
-		nextAction, err := reconciler.ensureCanceledProviderBackupDeleted(context.Background(), backup)
+		nextAction, err := reconciler.ensureCanceledProviderBackupStatus(context.Background(), backup)
 
 		assert.NoError(t, err)
 		assert.Equal(t, Retry, nextAction)
@@ -165,9 +165,9 @@ func TestReconcilerEnsureCanceledProviderBackupDeleted(t *testing.T) {
 			WithObjects(backup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
-		nextAction, err := reconciler.ensureCanceledProviderBackupDeleted(context.Background(), backup)
+		nextAction, err := reconciler.ensureCanceledProviderBackupStatus(context.Background(), backup)
 
 		assert.Error(t, err)
 		assert.Equal(t, Abort, nextAction)

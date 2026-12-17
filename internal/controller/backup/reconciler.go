@@ -7,13 +7,13 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
 	backupApply "github.com/cloudogu/k8s-backup-lib/applyconfiguration/api/v1"
 	"github.com/cloudogu/k8s-backup-operator/internal/conditions"
+	"github.com/cloudogu/k8s-backup-operator/internal/config"
 	"github.com/cloudogu/k8s-backup-operator/internal/controller/backup/state"
 	"github.com/cloudogu/k8s-backup-operator/internal/logging"
 	veleroprovider "github.com/cloudogu/k8s-backup-operator/internal/provider/velero"
@@ -24,49 +24,49 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 const (
-	reasonMaintenanceModesIsNotActive            = "MaintenanceModesIsNotActive"
-	reasonMaintenanceModesStatusFailed           = "MaintenanceModesStatusFailed"
-	reasonMaintenanceModesActivation             = "MaintenanceModesActivation"
-	reasonMaintenanceModesDeactivation           = "MaintenanceModesDeactivation"
-	reasonMaintenanceModesActivationFailed       = "MaintenanceModesActivationFailed"
-	reasonMaintenanceModesDeactivationFailed     = "MaintenanceModesDeactivationFailed"
-	reasonProviderBackupResourceDoesNotExist     = "ProviderBackupResourceDoesNotExist"
-	reasonProviderBackupCreationFailed           = "ProviderBackupCreationFailed"
-	reasonProviderBackupInProgress               = "ProviderBackupInProgress"
-	reasonProviderBackupUnknownStatus            = "ProviderBackupUnknownStatus"
-	reasonOtherProviderBackupInProgress          = "OtherProviderBackupInProgress"
-	reasonCanceledProviderBackupDeleted          = "CanceledProviderBackupDeleted"
-	reasonProviderBackupsCreated                 = "ProviderBackupsCreated"
-	reasonProviderBackupFailed                   = "ProviderBackupFailed"
-	reasonProviderBackupDeletionFailed           = "ProviderBackupDeletionFailed"
-	reasonProviderBackupDeletionRetried          = "ProviderBackupDeletionRetried"
-	reasonProviderBackupDeletion                 = "ProviderBackupDeletion"
-	reasonWaitingForProviderBackupCompletion     = "WaitingForProviderBackupCompletion"
-	reasonProviderBackupSucceeded                = "ProviderBackupSucceeded"
-	reasonBackupStarted                          = "BackupStarted"
-	reasonBackupDeleting                         = "BackupDeleting"
-	reasonBackupSucceeded                        = "BackupSucceeded"
-	reasonBackupCanceled                         = "BackupCanceled"
-	reasonBackupDeletingFailed                   = "BackupDeletingFailed"
-	reasonBackupNotDeleting                      = "BackupNotDeleting"
-	reasonTimeWindowNotExpired                   = "TimeWindowNotExpired"
-	reasonTimeWindowExpiredBackupNotStarted      = "TimeWindowExpiredBackupNotStarted"
-	reasonTimeWindowExpiredBackupInProgress      = "TimeWindowExpiredBackupInProgress"
-	reasonTimeWindowExpiredProviderBackupMissing = "TimeWindowExpiredProviderBackupMissing"
-	reasonTimeWindowExpiredBackupTerminated      = "TimeWindowExpiredBackupTerminated"
-	reasonVeleroStatusSynced                     = "VeleroStatusSynced"
-	reasonVeleroBackupRunning                    = "VeleroBackupRunning"
-	reasonVeleroBackupFailed                     = "VeleroBackupFailed"
-	reasonBackupLeaseAquired                     = "BackupLeaseAquired"
-	reasonBackupLeaseFailed                      = "BackupLeaseFailed"
-	reasonInvalidExclusions                      = "InvalidExclusions"
+	reasonMaintenanceModesIsNotActive         = "MaintenanceModesIsNotActive"
+	reasonMaintenanceModesStatusFailed        = "MaintenanceModesStatusFailed"
+	reasonMaintenanceModesActivation          = "MaintenanceModesActivation"
+	reasonMaintenanceModesDeactivation        = "MaintenanceModesDeactivation"
+	reasonMaintenanceModesActivationFailed    = "MaintenanceModesActivationFailed"
+	reasonMaintenanceModesDeactivationFailed  = "MaintenanceModesDeactivationFailed"
+	reasonProviderBackupResourceDoesNotExist  = "ProviderBackupResourceDoesNotExist"
+	reasonProviderBackupCreationFailed        = "ProviderBackupCreationFailed"
+	reasonProviderBackupInProgress            = "ProviderBackupInProgress"
+	reasonProviderBackupUnknownStatus         = "ProviderBackupUnknownStatus"
+	reasonOtherProviderBackupInProgress       = "OtherProviderBackupInProgress"
+	reasonProviderBackupsCreated              = "ProviderBackupsCreated"
+	reasonProviderBackupFailed                = "ProviderBackupFailed"
+	reasonProviderBackupDeletionFailed        = "ProviderBackupDeletionFailed"
+	reasonProviderBackupDeletionRetried       = "ProviderBackupDeletionRetried"
+	reasonProviderBackupDeletion              = "ProviderBackupDeletion"
+	reasonWaitingForProviderBackupCompletion  = "WaitingForProviderBackupCompletion"
+	reasonProviderBackupSucceeded             = "ProviderBackupSucceeded"
+	reasonBackupStarted                       = "BackupStarted"
+	reasonBackupDeleting                      = "BackupDeleting"
+	reasonBackupSucceeded                     = "BackupSucceeded"
+	reasonBackupCanceled                      = "BackupCanceled"
+	reasonBackupDeletingFailed                = "BackupDeletingFailed"
+	reasonBackupNotDeleting                   = "BackupNotDeleting"
+	reasonTimeWindowNotExpired                = "TimeWindowNotExpired"
+	reasonTimeWindowExpired                   = "TimeWindowExpired"
+	reasonTimeWindowExpiredBackupInconsistent = "TimeWindowExpiredBackupInconsistent"
+	reasonVeleroStatusSynced                  = "VeleroStatusSynced"
+	reasonVeleroBackupRunning                 = "VeleroBackupRunning"
+	reasonVeleroBackupFailed                  = "VeleroBackupFailed"
+	reasonBackupLeaseFailed                   = "BackupLeaseFailed"
+	reasonInvalidExclusions                   = "InvalidExclusions"
+)
+
+const (
+	messageUnitFinishedAfterTimeout = "Backup unit finished after timeout. It is restore-able but may be inconsistent."
+	messageUnitCancelledOnTimeout   = "The backup unit is missing as it was cancelled due to timeout."
 )
 
 const (
@@ -139,6 +139,10 @@ type backupStateCollector interface {
 	ListComponents(ctx context.Context, namespace string) ([]componentv1.Component, error)
 }
 
+type retryTimeLimitGetter interface {
+	config.Getter
+}
+
 type defaultReconciler struct {
 	client                 client.Client
 	recorder               eventRecorder
@@ -147,9 +151,10 @@ type defaultReconciler struct {
 	backupStorageName      string
 	providerDeploymentName string
 	stateCollector         backupStateCollector
+	retryTimeLimitGetter   retryTimeLimitGetter
 }
 
-func NewReconciler(client client.Client, recorder eventRecorder, maintenanceGateway maintenanceGateway, clock Clock, backupStorageName string, providerDeploymentName string) *defaultReconciler {
+func NewReconciler(client client.Client, recorder eventRecorder, maintenanceGateway maintenanceGateway, clock Clock, backupStorageName string, providerDeploymentName string, retryTimeLimitGetter config.Getter) *defaultReconciler {
 	return &defaultReconciler{
 		client:                 client,
 		recorder:               recorder,
@@ -158,6 +163,7 @@ func NewReconciler(client client.Client, recorder eventRecorder, maintenanceGate
 		backupStorageName:      backupStorageName,
 		providerDeploymentName: providerDeploymentName,
 		stateCollector:         state.NewCollector(client),
+		retryTimeLimitGetter:   retryTimeLimitGetter,
 	}
 }
 
@@ -386,55 +392,6 @@ func (c *defaultReconciler) ensureOrphanedBackupDeleted(ctx context.Context, bac
 	return Retry, nil
 }
 
-// ensureCanceledProviderBackupDeleted deletes the provider backup a canceled run might leave behind.
-// After canceling a backup, the provider backup will terminate itself. It might even complete, but
-// will then be possibly inconsistent (because maintenance mode was already deactivated). So to prevent
-// the restore of canceled backups the provider backups will be deleted after they terminate, while our own
-// backup resources will be kept for failure history.
-func (c *defaultReconciler) ensureCanceledProviderBackupDeleted(ctx context.Context, backup *backupv1.Backup) (action, error) {
-	// FIXME: we should not look at conditions
-	if !meta.IsStatusConditionTrue(backup.Status.Conditions, backupv1.ConditionCanceled) ||
-		backup.Status.StartTimestamp.IsZero() {
-		return Next, nil
-	}
-
-	providerBackup, err := veleroprovider.GetBackup(ctx, c.client, backup.Namespace, backup.Name)
-	if err != nil {
-		return Abort, fmt.Errorf("get the velero backup resource of the canceled backup: %w", err)
-	}
-	if providerBackup == nil {
-		return c.completeCanceledProviderBackupDeletion(ctx, backup)
-	}
-
-	// TODO: this does not work here
-	return c.deleteProviderBackups(ctx, backup, providerBackup)
-}
-
-func (c *defaultReconciler) completeCanceledProviderBackupDeletion(ctx context.Context, backup *backupv1.Backup) (action, error) {
-	deleting := scopeProviderBackupOnly.getDeletingCondition(
-		reasonCanceledProviderBackupDeleted,
-		"Provider backup of canceled backup no longer exists.",
-	)
-	// The provider backup stays gone, so this reports the completion once instead of on every pass.
-	if !conditions.WillChange(backup.Status.Conditions, deleting) {
-		logging.Debug(ctx, "ensureCanceledProviderBackupDeleted: the provider backup of the canceled backup is gone -> NEXT")
-		return Next, nil
-	}
-
-	if err := c.patchStatus(ctx, backup, func(status *backupv1.BackupStatus) {
-		meta.SetStatusCondition(&status.Conditions, deleting)
-	}); err != nil {
-		return Abort, fmt.Errorf("patch conditions to complete the provider backup deletion of the canceled backup: %w", err)
-	}
-
-	logging.Info(ctx, "deleted the provider backup of the canceled backup",
-		"reason", "the canceled run abandoned it while the provider may still have been writing",
-	)
-	c.recorder.Eventf(backup, nil, corev1.EventTypeNormal, reasonCanceledProviderBackupDeleted, actionDeleteProviderBackup, "Provider backup of canceled backup no longer exists")
-	logging.Debug(ctx, "ensureCanceledProviderBackupDeleted: the provider backup deletion is complete -> NEXT")
-	return Next, nil
-}
-
 func (c *defaultReconciler) ensureBackupMetadata(ctx context.Context, backup *backupv1.Backup) (action, error) {
 	metadataChanged := mergeMissingOrChangedValues(&backup.Labels, defaultLabels)
 
@@ -471,38 +428,6 @@ func mergeMissingOrChangedValues(target *map[string]string, desired map[string]s
 	}
 
 	return changed
-}
-
-func (c *defaultReconciler) ensureBackupIsCanceledAfterTimeWindowExpired(ctx context.Context, backup *backupv1.Backup) (action, error) {
-	timeWindowHasExpired, err := c.hasTimeWindowExpired(ctx, backup)
-	if err != nil {
-		return Abort, err
-	}
-
-	if !timeWindowHasExpired {
-		logging.Debug(ctx, "ensureBackupIsCanceledAfterTimeWindowExpired: time window has not expired -> Canceled = False, NEXT")
-
-		patchErr := c.patchStatus(ctx, backup, func(status *backupv1.BackupStatus) {
-			meta.SetStatusCondition(&status.Conditions, metav1.Condition{
-				Type:    backupv1.ConditionCanceled,
-				Status:  metav1.ConditionFalse,
-				Reason:  reasonTimeWindowNotExpired,
-				Message: "The time window has not expired.",
-			})
-		})
-		if patchErr != nil {
-			return Abort, fmt.Errorf("patch status to mark the canceled condition as 'time window not expired'")
-		}
-		return Next, nil
-	}
-
-	backupHasNotStarted := backup.Status.StartTimestamp.IsZero()
-	if backupHasNotStarted {
-		return c.handleTimeWindowExpiredBackupNotStarted(ctx, backup)
-	}
-
-	return c.handleTimeWindowExpiredBackupStarted(ctx, backup)
-
 }
 
 func (c *defaultReconciler) ensureBackupIsPrepared(ctx context.Context, backup *backupv1.Backup) (action, error) {
@@ -1155,149 +1080,6 @@ func veleroStatusSyncOutcome(phase velerov1.BackupPhase) (metav1.Condition, acti
 		succeeded.Message = fmt.Sprintf("The Velero backup is in phase %s.", phase)
 		return succeeded, Retry, "waiting for the synchronized velero backup to complete"
 	}
-}
-
-func (c *defaultReconciler) handleTimeWindowExpiredBackupNotStarted(ctx context.Context, backup *backupv1.Backup) (action, error) {
-	logging.Debug(ctx, "ensureBackupIsCanceledAfterTimeWindowExpired: time window has expired, Backup has not started -> Canceled = True, RETRY")
-
-	patchErr := c.patchStatus(ctx, backup, func(status *backupv1.BackupStatus) {
-		meta.SetStatusCondition(&status.Conditions, metav1.Condition{
-			Type:    backupv1.ConditionCanceled,
-			Status:  metav1.ConditionTrue,
-			Reason:  reasonTimeWindowExpiredBackupNotStarted,
-			Message: "The backup has not started when the time window expired.",
-		})
-	})
-	if patchErr != nil {
-		return Abort, fmt.Errorf("patch status to mark the canceled condition as 'time window not expired'")
-	}
-	logging.Info(ctx, "canceled the backup", "reason", "the time window expired before the backup started")
-	c.recorder.Eventf(backup, nil, corev1.EventTypeWarning, reasonTimeWindowExpiredBackupNotStarted, actionCancelBackup, "The backup is being canceled - time window expired")
-	// Canceled = True routes the next pass to operationFinalize, which writes the terminal Succeeded
-	// condition and closes the run -> Retry
-	logging.Debug(ctx, "Retrying backup reconciliation", "reason", "the canceled backup run must be finalized")
-	return Retry, nil
-}
-
-func (c *defaultReconciler) handleTimeWindowExpiredBackupStarted(ctx context.Context, backup *backupv1.Backup) (action, error) {
-	veleroBackup, err := veleroprovider.GetBackup(ctx, c.client, backup.Namespace, backup.Name)
-	if err != nil {
-		return Abort, fmt.Errorf("handle expired time window: %w", err)
-	}
-
-	// A not available Velero, but available CRD will lead to a CR without a status.
-	// If it has no Status after the timeout, it wasn't touched once -> CANCEL
-	if veleroBackup == nil || reflect.DeepEqual(veleroBackup.Status, velerov1.BackupStatus{}) {
-		return c.handleMissingProviderBackupAfterTimeWindowExpired(ctx, backup)
-	}
-
-	logging.Debug(ctx,
-		fmt.Sprintf(
-			"ensureBackupIsCanceledAfterTimeWindowExpired: time window has expired, Backup is running (Velero backup phase: '%s')",
-			veleroBackup.Status.Phase,
-		),
-	)
-
-	if isProviderBackupInProgress(veleroBackup) {
-		return c.handleInProgressProviderBackupAfterTimeWindowExpired(ctx, backup, veleroBackup)
-	}
-
-	return c.handleTerminatedProviderBackupAfterTimeWindowExpired(ctx, backup)
-}
-
-func (c *defaultReconciler) handleMissingProviderBackupAfterTimeWindowExpired(
-	ctx context.Context,
-	backup *backupv1.Backup,
-) (action, error) {
-	// getProviderBackup returns (nil, nil) on NotFound. The backup has a start timestamp, so the
-	// provider backup was deleted underneath us and this run can never complete.
-	logging.Debug(ctx, "ensureBackupIsCanceledAfterTimeWindowExpired: time window has expired, provider backup is gone or was not touched once -> Canceled = True, RETRY")
-
-	if err := c.patchStatus(ctx, backup, func(status *backupv1.BackupStatus) {
-		meta.SetStatusCondition(&status.Conditions, metav1.Condition{
-			Type:    backupv1.ConditionCanceled,
-			Status:  metav1.ConditionTrue,
-			Reason:  reasonTimeWindowExpiredProviderBackupMissing,
-			Message: "The provider backup no longer existed or was not touched once when the time window expired.",
-		})
-	}); err != nil {
-		return Abort, fmt.Errorf("patch status to mark the canceled condition as 'time window expired and provider backup is missing'")
-	}
-
-	logging.Info(ctx, "canceled the backup", "reason", "the time window expired and the velero backup no longer exists or was not touched once")
-	c.recorder.Eventf(backup, nil, corev1.EventTypeWarning, reasonTimeWindowExpiredProviderBackupMissing, actionCancelBackup, "Provider backup no longer existed or was not touched once when the time window expired")
-	// Retry for finalize
-	return Retry, nil
-}
-
-func (c *defaultReconciler) handleInProgressProviderBackupAfterTimeWindowExpired(
-	ctx context.Context,
-	backup *backupv1.Backup,
-	providerBackup *velerov1.Backup,
-) (action, error) {
-	// A running provider backup might not be able to be cancelled from the outside (like in Velero's case),
-	// but it must not keep the maintenance mode and the backup lease past the time window: The run is abandoned,
-	// the Provider backup keeps running and is left behind as an orphan.
-	logging.Debug(ctx, "ensureBackupIsCanceledAfterTimeWindowExpired: time window has expired, Backup is running -> Canceled = True, RETRY")
-
-	if err := c.patchStatus(ctx, backup, func(status *backupv1.BackupStatus) {
-		meta.SetStatusCondition(&status.Conditions, metav1.Condition{
-			Type:    backupv1.ConditionCanceled,
-			Status:  metav1.ConditionTrue,
-			Reason:  reasonTimeWindowExpiredBackupInProgress,
-			Message: "The backup was still running when the time window expired.",
-		})
-	}); err != nil {
-		return Abort, fmt.Errorf("patch status to mark the canceled condition as 'time window expired and backup is running'")
-	}
-
-	logging.Info(ctx, "canceled the backup", "reason", "the time window expired while the provider backup was still running", "phase", providerBackup.Status.Phase)
-	c.recorder.Eventf(backup, providerBackup, corev1.EventTypeWarning, reasonTimeWindowExpiredBackupInProgress, actionCancelBackup, "Backup is being canceled - provider backup was still running when the time window expired")
-	// Retry with Canceled=true to finalize.
-	logging.Debug(ctx, "Retrying backup reconciliation", "reason", "the canceled backup run must be finalized")
-	return Retry, nil
-}
-
-// handleTerminatedProviderBackupAfterTimeWindowExpired lets a provider backup that already reached a
-// terminal phase finish its regular run.
-func (c *defaultReconciler) handleTerminatedProviderBackupAfterTimeWindowExpired(
-	ctx context.Context,
-	backup *backupv1.Backup,
-) (action, error) {
-	logging.Debug(ctx, "ensureBackupIsCanceledAfterTimeWindowExpired: time window has expired, Backup has terminated -> Canceled = False, NEXT")
-
-	if err := c.patchStatus(ctx, backup, func(status *backupv1.BackupStatus) {
-		meta.SetStatusCondition(&status.Conditions, metav1.Condition{
-			Type:    backupv1.ConditionCanceled,
-			Status:  metav1.ConditionFalse,
-			Reason:  reasonTimeWindowExpiredBackupTerminated,
-			Message: "The backup had terminated when the time window expired.",
-		})
-	}); err != nil {
-		return Abort, fmt.Errorf("patch status to mark the canceled condition as 'time window expired and backup has terminated'")
-	}
-
-	return Next, nil
-}
-
-func (c *defaultReconciler) hasTimeWindowExpired(ctx context.Context, backup *backupv1.Backup) (bool, error) {
-	var backupConfigMap = &corev1.ConfigMap{}
-	err := c.client.Get(ctx, types.NamespacedName{Namespace: backup.Namespace, Name: backupConfigMapName}, backupConfigMap)
-	if err != nil {
-		return false, fmt.Errorf("get backup operator config map '%s/%s': %w", backup.Namespace, backupConfigMapName, err)
-	}
-
-	backupRetryTimeLimitAsStr, ok := backupConfigMap.Data[backupRetryTimeLimitKey]
-	if !ok {
-		return false, fmt.Errorf("read key '%s' from backup operator config map '%s'", backupRetryTimeLimitKey, backupConfigMapName)
-	}
-
-	backupRetryTimeLimit, err := strconv.Atoi(backupConfigMap.Data[backupRetryTimeLimitKey])
-	if err != nil {
-		return false, fmt.Errorf("convert backup retry limit from string '%s' to int: %w", backupRetryTimeLimitAsStr, err)
-	}
-
-	return c.clock.Now().Sub(backup.CreationTimestamp.Time) > time.Duration(backupRetryTimeLimit)*time.Minute, nil
 }
 
 func isProviderBackupInProgress(backup *velerov1.Backup) bool {

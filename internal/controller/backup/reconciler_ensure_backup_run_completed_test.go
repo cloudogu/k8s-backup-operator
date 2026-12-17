@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"testing"
+	"time"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
 	"github.com/stretchr/testify/assert"
@@ -18,7 +19,7 @@ func TestReconcilerEnsureBackupRunCompleted(t *testing.T) {
 			WithObjects(backup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureBackupRunCompleted(context.Background(), backup)
 
@@ -43,7 +44,7 @@ func TestReconcilerEnsureBackupRunCompleted(t *testing.T) {
 			WithObjects(backup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureBackupRunCompleted(context.Background(), backup)
 
@@ -58,7 +59,7 @@ func TestReconcilerEnsureBackupRunCompleted(t *testing.T) {
 	t.Run("A run that is not finished yet is retried", func(t *testing.T) {
 		backup := newBackupForTest("ns", "backup")
 		fakeClient := newFakeClientBuilder(t).WithObjects(backup).WithStatusSubresource(backup).Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureBackupRunCompleted(context.Background(), backup)
 

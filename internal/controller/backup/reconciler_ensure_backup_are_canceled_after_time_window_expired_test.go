@@ -31,7 +31,7 @@ func TestReconcilerEnsureBackupAreCanceledAfterTimeWindowExpired(t *testing.T) {
 		clockMock.EXPECT().
 			Now().
 			Return(baseTime.Add(time.Duration(timeLimitInMinutes)*time.Minute - time.Millisecond))
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, clockMock, "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, clockMock, "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureBackupIsCanceledAfterTimeWindowExpired(context.Background(), backup)
 
@@ -61,7 +61,7 @@ func TestReconcilerEnsureBackupAreCanceledAfterTimeWindowExpired(t *testing.T) {
 		clockMock.EXPECT().
 			Now().
 			Return(baseTime.Add(10*time.Minute + time.Millisecond))
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, clockMock, "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, clockMock, "default", "velero", 30*time.Minute)
 
 		require.True(t, backup.Status.StartTimestamp.IsZero())
 
@@ -73,7 +73,7 @@ func TestReconcilerEnsureBackupAreCanceledAfterTimeWindowExpired(t *testing.T) {
 		canceledCondition := meta.FindStatusCondition(backup.Status.Conditions, backupv1.ConditionCanceled)
 		assert.NotNil(t, canceledCondition)
 		assert.Equal(t, metav1.ConditionTrue, canceledCondition.Status)
-		assert.Equal(t, reasonTimeWindowExpiredBackupNotStarted, canceledCondition.Reason)
+		assert.Equal(t, reasonTimeWindowExpired, canceledCondition.Reason)
 
 		assert.Equal(t, 1, counter.configMapGetCount)
 		assert.Equal(t, 1, counter.subResourcePatchCount)
@@ -95,7 +95,7 @@ func TestReconcilerEnsureBackupAreCanceledAfterTimeWindowExpired(t *testing.T) {
 		clockMock.EXPECT().
 			Now().
 			Return(baseTime.Add(10*time.Minute + 5*time.Minute))
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, clockMock, "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, clockMock, "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureBackupIsCanceledAfterTimeWindowExpired(context.Background(), backup)
 
@@ -128,7 +128,7 @@ func TestReconcilerEnsureBackupAreCanceledAfterTimeWindowExpired(t *testing.T) {
 		clockMock.EXPECT().
 			Now().
 			Return(baseTime.Add(10*time.Minute + 5*time.Minute))
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, clockMock, "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, clockMock, "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureBackupIsCanceledAfterTimeWindowExpired(context.Background(), backup)
 
@@ -160,7 +160,7 @@ func TestReconcilerEnsureBackupAreCanceledAfterTimeWindowExpired(t *testing.T) {
 		clockMock.EXPECT().
 			Now().
 			Return(baseTime.Add(10*time.Minute + 5*time.Minute))
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, clockMock, "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, clockMock, "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureBackupIsCanceledAfterTimeWindowExpired(context.Background(), backup)
 
@@ -193,7 +193,7 @@ func TestReconcilerEnsureBackupAreCanceledAfterTimeWindowExpired(t *testing.T) {
 		clockMock.EXPECT().
 			Now().
 			Return(baseTime.Add(10*time.Minute + 5*time.Minute))
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, clockMock, "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, clockMock, "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureBackupIsCanceledAfterTimeWindowExpired(context.Background(), backup)
 

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"reflect"
 	"testing"
+	"time"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
 	blueprintv3 "github.com/cloudogu/k8s-blueprint-lib/v3/api/v3"
@@ -21,7 +22,7 @@ func TestEnsureBackupSetup(t *testing.T) {
 		blueprintList := &blueprintv3.BlueprintList{Items: make([]blueprintv3.Blueprint, 0)}
 		var applyCalled = false
 		fakeClient := newFakeClientForEnsureBackupSetupTest(t, backup, blueprintList, &applyCalled)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureBackupMetadata(context.Background(), backup)
 
@@ -43,7 +44,7 @@ func TestEnsureBackupSetup(t *testing.T) {
 		blueprintList := &blueprintv3.BlueprintList{Items: make([]blueprintv3.Blueprint, 0)}
 		var applyCalled = false
 		fakeClient := newFakeClientForEnsureBackupSetupTest(t, backup, blueprintList, &applyCalled)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureBackupMetadata(context.Background(), backup)
 
@@ -62,7 +63,7 @@ func TestEnsureBackupSetup(t *testing.T) {
 		blueprintList := &blueprintv3.BlueprintList{Items: make([]blueprintv3.Blueprint, 0)}
 		var applyCalled = false
 		fakeClient := newFakeClientForEnsureBackupSetupTest(t, backup, blueprintList, &applyCalled)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureBackupMetadata(context.Background(), backup)
 
@@ -82,7 +83,7 @@ func TestEnsureBackupSetup(t *testing.T) {
 		}
 		var applyCalled = true
 		fakeClient := newFakeClientForEnsureBackupSetupTest(t, backup, blueprintList, &applyCalled)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureBackupMetadata(context.Background(), backup)
 
@@ -106,7 +107,7 @@ func TestEnsureBackupSetup(t *testing.T) {
 		backup.Finalizers = []string{backupv1.BackupFinalizer}
 		updateCalled := false
 		fakeClient := newFakeClientForEnsureBackupSetupTest(t, backup, blueprintList, &updateCalled)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", 30*time.Minute)
 
 		nextAction, err := reconciler.ensureBackupMetadata(context.Background(), backup)
 
