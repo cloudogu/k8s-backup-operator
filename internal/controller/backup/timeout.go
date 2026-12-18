@@ -2,10 +2,10 @@ package backup
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
-	"github.com/cloudogu/k8s-backup-operator/internal/controller/backup/state"
 	"github.com/cloudogu/k8s-backup-operator/internal/logging"
 	veleroprovider "github.com/cloudogu/k8s-backup-operator/internal/provider/velero"
 	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
@@ -185,7 +185,7 @@ func (c *defaultReconciler) ensureBackupIsCanceledAfterTimeWindowExpired(ctx con
 			})
 		})
 		if patchErr != nil {
-			return Abort, fmt.Errorf("patch status of backup %s to mark the canceled condition as 'time window not expired': %w", backup.Name, err)
+			return Abort, fmt.Errorf("patch status of backup %s to mark the canceled condition as 'time window not expired': %w", backup.Name, patchErr)
 		}
 		return Next, nil
 	}
@@ -194,11 +194,6 @@ func (c *defaultReconciler) ensureBackupIsCanceledAfterTimeWindowExpired(ctx con
 }
 
 func (c *defaultReconciler) handleTimeWindowExpired(ctx context.Context, backup *backupv1.Backup) (action, error) {
-	backupState, err := c.stateCollector.Collect(ctx, backup)
-	if err != nil {
-		return Abort, fmt.Errorf("collecting backup state: %w", err)
-	}
-
 	providerBackupList := &velerov1.BackupList{}
 	backupHasStarted := !backup.Status.StartTimestamp.IsZero()
 	if backupHasStarted {
@@ -207,22 +202,29 @@ func (c *defaultReconciler) handleTimeWindowExpired(ctx context.Context, backup 
 		}
 	}
 
+	var units []backupv1.UnitIdentifier
 	for _, providerBackup := range providerBackupList.Items {
+		if units == nil {
+			if unitsRaw, ok := providerBackup.Annotations[backupv1.UnitsAnnotationKey]; ok {
+				if err := json.Unmarshal([]byte(unitsRaw), &units); err != nil {
+					return Abort, fmt.Errorf("unmarshal units annotation for cancelled provider backup %s: %w", providerBackup.Name, err)
+				}
+			}
+		}
 		if providerBackup.Status.StartTimestamp.IsZero() {
 			logging.Debug(ctx, "provider backup has not started yet, deleting", "providerBackup", providerBackup.Name)
-			_, err := veleroprovider.CreateVeleroDeleteBackupRequestIfNotExists(ctx, c.client, &providerBackup)
-			if err != nil {
+			if _, err := veleroprovider.CreateVeleroDeleteBackupRequestIfNotExists(ctx, c.client, &providerBackup); err != nil {
 				c.recorder.Eventf(backup, &providerBackup, corev1.EventTypeWarning, reasonProviderBackupDeletionFailed, actionDeleteProviderBackup, "Failed to create provider delete request for cancelled backup")
 				return Abort, fmt.Errorf("delete not started cancelled provider backup %s: %w", providerBackup.Name, err)
 			}
 		}
 	}
 
-	statusPatch := cancellationBackupStatusPatch(ctx, backupState, providerBackupList.Items)
+	statusPatch := cancellationBackupStatusPatch(ctx, units, providerBackupList.Items)
 	return c.writeCanceledStatusAndRetry(ctx, backup, statusPatch)
 }
 
-func cancellationBackupStatusPatch(ctx context.Context, backupState state.BackupState, providerBackups []velerov1.Backup) func(*backupv1.BackupStatus) {
+func cancellationBackupStatusPatch(ctx context.Context, units []backupv1.UnitIdentifier, providerBackups []velerov1.Backup) func(*backupv1.BackupStatus) {
 	providerBackupByIdentifier := make(map[backupv1.UnitIdentifier]*velerov1.Backup, len(providerBackups))
 	for _, providerBackup := range providerBackups {
 		unitType, ok := providerBackup.Labels[backupv1.BackupTypeLabelKey]
@@ -245,9 +247,9 @@ func cancellationBackupStatusPatch(ctx context.Context, backupState state.Backup
 		}] = &providerBackup
 	}
 	return func(status *backupv1.BackupStatus) {
-		for _, includedUnit := range backupState.Units {
+		for _, includedUnit := range units {
 			providerBackup := providerBackupByIdentifier[includedUnit]
-			writeCancellationStatusForUnit(ctx, includedUnit, providerBackup, backupState, status)
+			writeCancellationStatusForUnit(ctx, includedUnit, providerBackup, status)
 		}
 	}
 }
@@ -256,7 +258,6 @@ func writeCancellationStatusForUnit(
 	ctx context.Context,
 	unit backupv1.UnitIdentifier,
 	providerBackup *velerov1.Backup,
-	backupState state.BackupState,
 	status *backupv1.BackupStatus,
 ) {
 	unitStatus := backupv1.UnitStatus{
@@ -278,20 +279,28 @@ unitTypeSwitch:
 				break unitTypeSwitch
 			}
 		}
-		// we could of course get the version from the backup state,
-		// but this would require another loop and make this even more inefficient
-		version := providerBackup.Labels[backupv1.DoguVersionLabelKey]
-		status.Dogus = append(status.Dogus, backupv1.DoguUnitStatus{UnitStatus: unitStatus,
-			Name: unit.Name, Version: version})
+		// best-effort; version is empty if provider backup doesn't exit
+		var version string
+		if providerBackup != nil {
+			version = providerBackup.Labels[backupv1.DoguVersionLabelKey]
+		}
+		status.Dogus = append(status.Dogus,
+			backupv1.DoguUnitStatus{UnitStatus: unitStatus, Name: unit.Name, Version: version})
 	case backupv1.UnitTypeDoguV2:
-		status.V2Dogus = &backupv1.V2DogusUnitStatus{UnitStatus: unitStatus,
-			Dogus: backupState.InstalledDogusV2}
+		if status.V2Dogus == nil {
+			status.V2Dogus = &backupv1.V2DogusUnitStatus{}
+		}
+		status.V2Dogus.UnitStatus = unitStatus
 	case backupv1.UnitTypeGlobalConfig:
-		status.GlobalConfig = &backupv1.GlobalConfigStatus{UnitStatus: unitStatus,
-			FQDN: backupState.Fqdn, Domain: backupState.Domain}
+		if status.GlobalConfig == nil {
+			status.GlobalConfig = &backupv1.GlobalConfigStatus{}
+		}
+		status.GlobalConfig.UnitStatus = unitStatus
 	case backupv1.UnitTypeComponents:
-		status.Components = &backupv1.ComponentsUnitStatus{UnitStatus: unitStatus,
-			Components: backupState.Components}
+		if status.Components == nil {
+			status.Components = &backupv1.ComponentsUnitStatus{}
+		}
+		status.Components.UnitStatus = unitStatus
 	default:
 		logging.Info(ctx, "Unit does not match any known unit type, ignoring it", "unitType", unit.Type)
 	}
