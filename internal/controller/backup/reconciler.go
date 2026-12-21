@@ -90,11 +90,6 @@ const (
 	maintenanceModeText  = "Backup in progress"
 )
 
-const (
-	backupConfigMapName     = "k8s-backup-operator-backup-config"
-	backupRetryTimeLimitKey = "retryTimeLimit"
-)
-
 var defaultLabels = map[string]string{
 	"app":                      "ces",
 	"k8s.cloudogu.com/part-of": "backup",
