@@ -380,17 +380,8 @@ func formatProviderErrors(providerErrors []string) string {
 // ensureOrphanedBackupDeleted deletes a terminal backup whose provider backup has disappeared.
 // A completed backup without providerBackup cannot be restored.
 func (c *defaultReconciler) ensureOrphanedBackupDeleted(ctx context.Context, backup *backupv1.Backup) (action, error) {
-	// A backup that never started never had a provider backup. That is the case for a run that was canceled
-	// before it reached the provider. Backup can stay for failure history reasons.
-	if backup.Status.StartTimestamp.IsZero() {
-		logging.Debug(ctx, "ensureOrphanedBackupDeleted: the backup never started -> NEXT")
-		return Next, nil
-	}
-
-	// Canceled runs are kept for the failure history, while their provider backups get deleted. So
-	// they have to be excluded here explicitly.
-	if meta.IsStatusConditionTrue(backup.Status.Conditions, backupv1.ConditionCanceled) {
-		logging.Debug(ctx, "ensureOrphanedBackupDeleted: the backup was canceled -> NEXT")
+	if allowed, reason := isOrphanDeletionAllowed(backup); !allowed {
+		logging.Debug(ctx, fmt.Sprintf("ensureOrphanedBackupDeleted: %s -> NEXT", reason))
 		return Next, nil
 	}
 
@@ -400,11 +391,9 @@ func (c *defaultReconciler) ensureOrphanedBackupDeleted(ctx context.Context, bac
 		return Abort, fmt.Errorf("failed to list the velero unit backups to check if they still exists for cloudogu backup: %w", err)
 	}
 
-	for _, providerBackup := range providerBackups.Items {
-		if isOwnProviderBackup(backup, &providerBackup) || isLegacyProviderBackup(backup, &providerBackup) {
-			logging.Debug(ctx, "ensureOrphanedBackupDeleted: the provider backup still exists -> NEXT")
-			return Next, nil
-		}
+	if hasProviderBackup(backup, providerBackups.Items) {
+		logging.Debug(ctx, "ensureOrphanedBackupDeleted: the provider backup still exists -> NEXT")
+		return Next, nil
 	}
 
 	logging.Debug(ctx, "ensureOrphanedBackupDeleted: the provider backup is gone -> delete the backup, ABORT")
@@ -669,6 +658,45 @@ func isOwnProviderBackup(backup *backupv1.Backup, providerBackup *velerov1.Backu
 func isLegacyProviderBackup(backup *backupv1.Backup, providerBackup *velerov1.Backup) bool {
 	_, isUnit := providerBackup.Labels[backupv1.BackupLabelKey]
 	return !isUnit && providerBackup.Name == backup.Name
+}
+
+// hasProviderBackup reports whether at least one provider backup of the backup still exists, either
+// its legacy provider backup or one of its unit backups.
+func hasProviderBackup(backup *backupv1.Backup, providerBackups []velerov1.Backup) bool {
+	for i := range providerBackups {
+		if isOwnProviderBackup(backup, &providerBackups[i]) || isLegacyProviderBackup(backup, &providerBackups[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// isOrphanDeletionAllowed decides whether a backup may be deleted once none of its provider backups
+// exist anymore. If not, it returns the reason. The main reconciler and the unit backup sync share
+// these rules, so both keep the same backups.
+func isOrphanDeletionAllowed(backup *backupv1.Backup) (bool, string) {
+	if !backup.DeletionTimestamp.IsZero() {
+		return false, "the backup is already being deleted"
+	}
+
+	// A running backup has not written its provider backups yet.
+	if !hasBackupSucceededOrFailed(meta.FindStatusCondition(backup.Status.Conditions, backupv1.ConditionSucceeded)) {
+		return false, "the backup is not terminated"
+	}
+
+	// A backup that never started never had a provider backup. That is the case for a run that was canceled
+	// before it reached the provider, e.g. because of invalid exclusions or an expired time window.
+	// Backup can stay for failure history reasons.
+	if backup.Status.StartTimestamp.IsZero() {
+		return false, "the backup never started"
+	}
+
+	// Canceled runs are kept for the failure history, while their provider backups get deleted on purpose.
+	if meta.IsStatusConditionTrue(backup.Status.Conditions, backupv1.ConditionCanceled) {
+		return false, "the backup was canceled"
+	}
+
+	return true, ""
 }
 
 func (c *defaultReconciler) ensureMaintenanceActivated(ctx context.Context, backup *backupv1.Backup) (action, error) {
