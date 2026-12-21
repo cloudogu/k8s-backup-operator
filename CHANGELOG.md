@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     unready Velero, undecided Velero restores nor unready workloads are awaited anymore. Undecided Velero restores
     are deleted, so that they cannot run later on. Once the ecosystem was
     touched, the workloads are recovered and the maintenance mode is deactivated before the restore fails.
+  - [#224] Backup deletion now works for unit backups as well as legacy backups.
+  - [#224] When a backup is canceled, we now only delete unit backups that have not yet started.
 
 ## [v3.5.1] - 2026-09-22
 ### Changed

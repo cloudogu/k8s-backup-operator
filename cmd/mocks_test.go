@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/go-logr/logr"
 	mock "github.com/stretchr/testify/mock"
@@ -1557,22 +1558,22 @@ func (_m *mockConfigGetter) EXPECT() *mockConfigGetter_Expecter {
 }
 
 // GetRetryLimit provides a mock function for the type mockConfigGetter
-func (_mock *mockConfigGetter) GetRetryLimit(context1 context.Context) (int, error) {
+func (_mock *mockConfigGetter) GetRetryLimit(context1 context.Context) (time.Duration, error) {
 	ret := _mock.Called(context1)
 
 	if len(ret) == 0 {
 		panic("no return value specified for GetRetryLimit")
 	}
 
-	var r0 int
+	var r0 time.Duration
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context) (int, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context) (time.Duration, error)); ok {
 		return returnFunc(context1)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context) int); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context) time.Duration); ok {
 		r0 = returnFunc(context1)
 	} else {
-		r0 = ret.Get(0).(int)
+		r0 = ret.Get(0).(time.Duration)
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context) error); ok {
 		r1 = returnFunc(context1)
@@ -1606,12 +1607,12 @@ func (_c *mockConfigGetter_GetRetryLimit_Call) Run(run func(context1 context.Con
 	return _c
 }
 
-func (_c *mockConfigGetter_GetRetryLimit_Call) Return(n int, err error) *mockConfigGetter_GetRetryLimit_Call {
-	_c.Call.Return(n, err)
+func (_c *mockConfigGetter_GetRetryLimit_Call) Return(duration time.Duration, err error) *mockConfigGetter_GetRetryLimit_Call {
+	_c.Call.Return(duration, err)
 	return _c
 }
 
-func (_c *mockConfigGetter_GetRetryLimit_Call) RunAndReturn(run func(context1 context.Context) (int, error)) *mockConfigGetter_GetRetryLimit_Call {
+func (_c *mockConfigGetter_GetRetryLimit_Call) RunAndReturn(run func(context1 context.Context) (time.Duration, error)) *mockConfigGetter_GetRetryLimit_Call {
 	_c.Call.Return(run)
 	return _c
 }

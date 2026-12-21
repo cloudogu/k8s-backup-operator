@@ -27,7 +27,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -50,7 +51,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup, veleroBackupStorageLocation, providerDeployment(1)).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -73,7 +75,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup, veleroBackupStorageLocation, providerDeployment(1)).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -97,7 +100,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup, veleroBackupStorageLocation, providerDeployment(1), orphanedVeleroBackup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -128,7 +132,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup, ownVeleroBackup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -150,7 +155,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup, veleroBackupStorageLocation, providerDeployment(1), foreignUnitBackup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -173,7 +179,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup, veleroBackupStorageLocation, providerDeployment(1), foreignVeleroBackup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -194,7 +201,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup, veleroBackupStorageLocation, providerDeployment(1), previousVeleroBackup, failedVeleroBackup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -214,7 +222,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup, veleroBackupStorageLocation, providerDeployment(1), foreignVeleroBackup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -232,7 +241,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup, veleroBackupStorageLocation, providerDeployment(1)).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -247,7 +257,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithStatusSubresource(backup).
 			Build()
 		recorder := events.NewFakeRecorder(100)
-		reconciler := NewReconciler(fakeClient, recorder, nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, recorder, nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 		assert.NoError(t, err)
@@ -270,7 +281,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -288,7 +300,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup, veleroBackupStorageLocation, providerDeployment(1)).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -306,7 +319,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup, veleroBackupStorageLocation, providerDeployment(1)).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -323,7 +337,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -340,7 +355,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup, veleroBackupStorageLocation, providerDeployment(0)).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -363,7 +379,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup, veleroBackupStorageLocation).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -389,7 +406,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithStatusSubresource(backup).
 			Build()
 		recorder := events.NewFakeRecorder(100)
-		reconciler := NewReconciler(fakeClient, recorder, nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, recorder, nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -429,7 +447,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup, ldap, doguOperator, veleroBackupStorageLocation, providerDeployment(1)).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 
@@ -450,7 +469,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup, ownVeleroBackup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 		// the mock fails the test if the dogus or components are listed
 		reconciler.stateCollector = newMockBackupStateCollector(t)
 
@@ -468,7 +488,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup, veleroBackupStorageLocation, providerDeployment(1)).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 		reconciler.stateCollector = newMockBackupStateCollector(t)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
@@ -484,7 +505,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 		stateCollector := newMockBackupStateCollector(t)
 		stateCollector.EXPECT().ListDogus(mock.Anything, "ns").Return(nil, assert.AnError)
 		reconciler.stateCollector = stateCollector
@@ -504,7 +526,8 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup).
 			WithStatusSubresource(backup).
 			Build()
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 		stateCollector := newMockBackupStateCollector(t)
 		stateCollector.EXPECT().ListComponents(mock.Anything, "ns").Return(nil, assert.AnError)
 		reconciler.stateCollector = stateCollector
@@ -525,8 +548,9 @@ func TestReconcilerEnsureBackupIsPrepared(t *testing.T) {
 			WithObjects(backup).
 			WithStatusSubresource(backup).
 			Build()
+		mockGetter := newMockRetryTimeLimitGetter(t)
 		recorder := events.NewFakeRecorder(100)
-		reconciler := NewReconciler(fakeClient, recorder, nil, newRealClock(), "default", "velero")
+		reconciler := NewReconciler(fakeClient, recorder, nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupIsPrepared(context.Background(), backup)
 

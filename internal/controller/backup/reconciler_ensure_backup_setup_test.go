@@ -21,7 +21,8 @@ func TestEnsureBackupSetup(t *testing.T) {
 		blueprintList := &blueprintv3.BlueprintList{Items: make([]blueprintv3.Blueprint, 0)}
 		var applyCalled = false
 		fakeClient := newFakeClientForEnsureBackupSetupTest(t, backup, blueprintList, &applyCalled)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupMetadata(context.Background(), backup)
 
@@ -43,7 +44,8 @@ func TestEnsureBackupSetup(t *testing.T) {
 		blueprintList := &blueprintv3.BlueprintList{Items: make([]blueprintv3.Blueprint, 0)}
 		var applyCalled = false
 		fakeClient := newFakeClientForEnsureBackupSetupTest(t, backup, blueprintList, &applyCalled)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupMetadata(context.Background(), backup)
 
@@ -62,7 +64,8 @@ func TestEnsureBackupSetup(t *testing.T) {
 		blueprintList := &blueprintv3.BlueprintList{Items: make([]blueprintv3.Blueprint, 0)}
 		var applyCalled = false
 		fakeClient := newFakeClientForEnsureBackupSetupTest(t, backup, blueprintList, &applyCalled)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupMetadata(context.Background(), backup)
 
@@ -82,7 +85,8 @@ func TestEnsureBackupSetup(t *testing.T) {
 		}
 		var applyCalled = true
 		fakeClient := newFakeClientForEnsureBackupSetupTest(t, backup, blueprintList, &applyCalled)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupMetadata(context.Background(), backup)
 
@@ -106,7 +110,8 @@ func TestEnsureBackupSetup(t *testing.T) {
 		backup.Finalizers = []string{backupv1.BackupFinalizer}
 		updateCalled := false
 		fakeClient := newFakeClientForEnsureBackupSetupTest(t, backup, blueprintList, &updateCalled)
-		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero")
+		mockGetter := newMockRetryTimeLimitGetter(t)
+		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, newRealClock(), "default", "velero", mockGetter)
 
 		nextAction, err := reconciler.ensureBackupMetadata(context.Background(), backup)
 

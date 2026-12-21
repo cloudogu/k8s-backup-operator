@@ -26,7 +26,7 @@ type reconciler interface {
 	ensureBackupLeaseReleased(ctx context.Context, backup *backupv1.Backup) (action, error)
 	ensureProviderBackupDeleted(ctx context.Context, backup *backupv1.Backup) (action, error)
 	ensureOrphanedBackupDeleted(ctx context.Context, backup *backupv1.Backup) (action, error)
-	ensureCanceledProviderBackupDeleted(ctx context.Context, backup *backupv1.Backup) (action, error)
+	ensureCanceledProviderBackupStatus(ctx context.Context, backup *backupv1.Backup) (action, error)
 	ensureVeleroStatusSynced(ctx context.Context, backup *backupv1.Backup) (action, error)
 	ensureConditionsInitialized(ctx context.Context, backup *backupv1.Backup) (action, error)
 	ensureBackupMetadata(ctx context.Context, backup *backupv1.Backup) (action, error)
@@ -120,7 +120,7 @@ func (c *Controller) getStagesForOperation(op operation) []ensureFunction {
 		// where velero backups are actively deleted due to possible inconsistencies.
 		return []ensureFunction{
 			c.reconciler.ensureOrphanedBackupDeleted,
-			c.reconciler.ensureCanceledProviderBackupDeleted,
+			c.reconciler.ensureCanceledProviderBackupStatus,
 		}
 	case operationFinalize:
 		return c.finalizeStages()
