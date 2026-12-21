@@ -32,7 +32,6 @@ const requeueAfterTest = time.Duration(5) * time.Second
 
 func TestControllerReconcileStageOrder(t *testing.T) {
 	createStages := []string{
-		"ensureVeleroStatusSynced",
 		"ensureConditionsInitialized",
 		"ensureBackupMetadata",
 		"ensureBackupIsCanceledAfterTimeWindowExpired",
@@ -144,38 +143,20 @@ func TestControllerReconcile(t *testing.T) {
 		assert.Equal(t, ctrl.Result{}, result)
 	})
 
-	t.Run("synchronize a provider backup before the normal backup process", func(t *testing.T) {
+	t.Run("run only the ignore stages for a synchronized backup without status", func(t *testing.T) {
 		backup := newBackupForTest("ns", "backup")
 		backup.Spec.SyncedFromProvider = true
 		fakeClient := newFakeClientBuilder(t).WithObjects(backup).Build()
 		reconcilerMock := newMockReconciler(t)
-		reconcilerMock.EXPECT().
-			ensureVeleroStatusSynced(context.Background(), mock.Anything).
-			Return(Abort, nil)
-		allowRemainingStages(reconcilerMock)
+		var executed []string
+		recordStages(reconcilerMock, &executed)
 		controller := NewController(fakeClient, reconcilerMock, requeueAfterTest)
 
 		result, err := controller.Reconcile(context.Background(), newReconcilerRequest("ns", "backup"))
 
 		assert.NoError(t, err)
 		assert.Equal(t, ctrl.Result{}, result)
-	})
-
-	t.Run("retry while synchronizing the provider backup status", func(t *testing.T) {
-		backup := newBackupForTest("ns", "backup")
-		backup.Spec.SyncedFromProvider = true
-		fakeClient := newFakeClientBuilder(t).WithObjects(backup).Build()
-		reconcilerMock := newMockReconciler(t)
-		reconcilerMock.EXPECT().
-			ensureVeleroStatusSynced(context.Background(), mock.Anything).
-			Return(Retry, assert.AnError)
-		allowRemainingStages(reconcilerMock)
-		controller := NewController(fakeClient, reconcilerMock, requeueAfterTest)
-
-		result, err := controller.Reconcile(context.Background(), newReconcilerRequest("ns", "backup"))
-
-		assert.ErrorIs(t, err, assert.AnError)
-		assert.Equal(t, ctrl.Result{RequeueAfter: requeueAfterTest}, result)
+		assert.Equal(t, []string{"ensureOrphanedBackupDeleted", "ensureCanceledProviderBackupDeleted"}, executed)
 	})
 
 	t.Run("a retrying stage stops the pipeline and requeues", func(t *testing.T) {
@@ -256,7 +237,6 @@ func recordStages(reconcilerMock *mockReconciler, executed *[]string) {
 	expecter.ensureProviderBackupDeleted(mock.Anything, mock.Anything).RunAndReturn(record("ensureProviderBackupDeleted")).Maybe()
 	expecter.ensureOrphanedBackupDeleted(mock.Anything, mock.Anything).RunAndReturn(record("ensureOrphanedBackupDeleted")).Maybe()
 	expecter.ensureCanceledProviderBackupDeleted(mock.Anything, mock.Anything).RunAndReturn(record("ensureCanceledProviderBackupDeleted")).Maybe()
-	expecter.ensureVeleroStatusSynced(mock.Anything, mock.Anything).RunAndReturn(record("ensureVeleroStatusSynced")).Maybe()
 	expecter.ensureConditionsInitialized(mock.Anything, mock.Anything).RunAndReturn(record("ensureConditionsInitialized")).Maybe()
 	expecter.ensureBackupMetadata(mock.Anything, mock.Anything).RunAndReturn(record("ensureBackupMetadata")).Maybe()
 	expecter.ensureBackupIsCanceledAfterTimeWindowExpired(mock.Anything, mock.Anything).RunAndReturn(record("ensureBackupIsCanceledAfterTimeWindowExpired")).Maybe()
@@ -343,26 +323,35 @@ func allowRemainingStages(reconcilerMock *mockReconciler) {
 	recordStages(reconcilerMock, &ignored)
 }
 
-// A backup synchronized from the provider owns neither the lease nor the maintenance mode. Both of
-// its conditions therefore reach their terminal state together, which routes it to operationIgnore
-// and keeps it away from every maintenance stage.
+// A backup synchronized from the provider was never run in this cluster. It owns neither the lease nor
+// the maintenance mode and its status is written by the syncers, so it is never created or finalized,
+// whatever its status is. Only its deletion runs through the main reconciler.
 func TestRequiredOperationForSynchronizedBackup(t *testing.T) {
 	tests := []struct {
 		name     string
-		status   metav1.ConditionStatus
+		backup   func() *backupv1.Backup
 		expected operation
 	}{
-		{"running", metav1.ConditionUnknown, operationCreate},
-		{"completed", metav1.ConditionTrue, operationIgnore},
-		{"failed", metav1.ConditionFalse, operationIgnore},
+		{"without status", func() *backupv1.Backup { return newBackupForTest("ns", "backup") }, operationIgnore},
+		{"running", func() *backupv1.Backup {
+			return withCondition(newBackupForTest("ns", "backup"), backupv1.ConditionSucceeded, metav1.ConditionUnknown)
+		}, operationIgnore},
+		{"provider backup completed", func() *backupv1.Backup {
+			return withCondition(newBackupForTest("ns", "backup"), backupv1.ConditionProviderSucceeded, metav1.ConditionTrue)
+		}, operationIgnore},
+		{"completed", func() *backupv1.Backup {
+			return withCondition(newBackupForTest("ns", "backup"), backupv1.ConditionSucceeded, metav1.ConditionTrue)
+		}, operationIgnore},
+		{"failed", func() *backupv1.Backup {
+			return withCondition(newBackupForTest("ns", "backup"), backupv1.ConditionSucceeded, metav1.ConditionFalse)
+		}, operationIgnore},
+		{"deleting", func() *backupv1.Backup { return withDeletionTimestamp(newBackupForTest("ns", "backup")) }, operationDelete},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			backup := newBackupForTest("ns", "backup")
+			backup := test.backup()
 			backup.Spec.SyncedFromProvider = true
-			withCondition(backup, backupv1.ConditionProviderSucceeded, test.status)
-			withCondition(backup, backupv1.ConditionSucceeded, test.status)
 
 			assert.Equal(t, test.expected, requiredOperation(backup))
 		})

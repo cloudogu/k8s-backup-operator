@@ -27,7 +27,6 @@ type reconciler interface {
 	ensureProviderBackupDeleted(ctx context.Context, backup *backupv1.Backup) (action, error)
 	ensureOrphanedBackupDeleted(ctx context.Context, backup *backupv1.Backup) (action, error)
 	ensureCanceledProviderBackupDeleted(ctx context.Context, backup *backupv1.Backup) (action, error)
-	ensureVeleroStatusSynced(ctx context.Context, backup *backupv1.Backup) (action, error)
 	ensureConditionsInitialized(ctx context.Context, backup *backupv1.Backup) (action, error)
 	ensureBackupMetadata(ctx context.Context, backup *backupv1.Backup) (action, error)
 	ensureBackupIsCanceledAfterTimeWindowExpired(ctx context.Context, backup *backupv1.Backup) (action, error)
@@ -54,6 +53,11 @@ const (
 func requiredOperation(backup *backupv1.Backup) operation {
 	if !backup.DeletionTimestamp.IsZero() {
 		return operationDelete
+	}
+	// Synchronized backups were never run in this cluster. Their status is written by the syncers, so there is
+	// nothing to create or finalize. Only their deletion is handled here.
+	if backup.Spec.SyncedFromProvider {
+		return operationIgnore
 	}
 	if hasBackupSucceededOrFailed(meta.FindStatusCondition(backup.Status.Conditions, backupv1.ConditionSucceeded)) {
 		return operationIgnore
@@ -117,7 +121,8 @@ func (c *Controller) getStagesForOperation(op operation) []ensureFunction {
 	case operationIgnore:
 		// Succeeded is written only after cleanup, so a terminal backup has no work left but to
 		// verify that the provider backup it mirrors is still there. Only exception are canceled runs,
-		// where velero backups are actively deleted due to possible inconsistencies.
+		// where velero backups are actively deleted due to possible inconsistencies. Synchronized backups
+		// land here, too; until the syncers wrote their terminal status, the guards of these stages skip them.
 		return []ensureFunction{
 			c.reconciler.ensureOrphanedBackupDeleted,
 			c.reconciler.ensureCanceledProviderBackupDeleted,
@@ -126,7 +131,6 @@ func (c *Controller) getStagesForOperation(op operation) []ensureFunction {
 		return c.finalizeStages()
 	default: // operationCreate
 		return append([]ensureFunction{
-			c.reconciler.ensureVeleroStatusSynced,
 			c.reconciler.ensureConditionsInitialized,
 			c.reconciler.ensureBackupMetadata,
 			c.reconciler.ensureBackupIsCanceledAfterTimeWindowExpired,

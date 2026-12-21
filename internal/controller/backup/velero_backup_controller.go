@@ -14,7 +14,7 @@ import (
 )
 
 type veleroBackupReconciler interface {
-	ensureBackupExists(ctx context.Context, veleroBackup *velerov1.Backup) error
+	ensureBackupSynced(ctx context.Context, veleroBackup *velerov1.Backup) error
 	deleteBackupIfExists(ctx context.Context, key client.ObjectKey) error
 }
 
@@ -48,11 +48,9 @@ func (c *VeleroBackupController) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, nil
 	}
 
-	// check backup for velero backup
-	if err := c.reconciler.ensureBackupExists(ctx, veleroBackup); err != nil {
-		if apierrors.IsAlreadyExists(err) {
-			return ctrl.Result{}, nil
-		}
+	// Create the backup of the velero backup and synchronize its status. If the backup was created concurrently, the
+	// error makes the request retry, so the status is still synchronized.
+	if err := c.reconciler.ensureBackupSynced(ctx, veleroBackup); err != nil {
 		return ctrl.Result{}, fmt.Errorf("ensure cloudogu backup for velero backup %s: %w", req.NamespacedName, err)
 	}
 
