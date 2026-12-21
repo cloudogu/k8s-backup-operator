@@ -30,12 +30,16 @@ func (c *defaultReconciler) ensureCanceledProviderBackupStatus(ctx context.Conte
 
 	var statusPatches []func(status *backupv1.BackupStatus)
 	for _, providerBackup := range providerBackupList.Items {
+		if !providerBackup.DeletionTimestamp.IsZero() {
+			// ignore provider backups that are being deleted
+			continue
+		}
 		if providerBackup.Status.StartTimestamp == nil {
 			// the backup should already have been deleted on cancellation
 			logging.Debug(ctx, "provider backup has not started yet, deleting",
 				"providerBackup", providerBackup.Name)
-			err := c.client.Delete(ctx, &providerBackup)
-			if err != nil {
+			if _, err := veleroprovider.CreateVeleroDeleteBackupRequestIfNotExists(ctx, c.client, &providerBackup); err != nil {
+				c.recorder.Eventf(backup, &providerBackup, corev1.EventTypeWarning, reasonProviderBackupDeletionFailed, actionDeleteProviderBackup, "Failed to create provider delete request for cancelled backup")
 				return Abort, fmt.Errorf("delete not started cancelled provider backup %s: %w", providerBackup.Name, err)
 			}
 			continue
