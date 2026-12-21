@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"strings"
 	"testing"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
@@ -147,4 +148,40 @@ func TestIncludedResources(t *testing.T) {
 		assert.ErrorContains(t, err, `failed to determine included resources for unit type "unknown"`)
 		assert.Nil(t, actual)
 	})
+}
+
+func TestBackupStateFromWrittenUnits(t *testing.T) {
+	// The name is longer than a label value, so the backup name must be taken from the annotation.
+	backupName := strings.Repeat("a", 70)
+	expected := state.BackupState{
+		Name:        backupName,
+		Coverage:    backupv1.BackupCoveragePartial,
+		BlueprintId: "blueprint",
+		Units: []backupv1.UnitIdentifier{
+			{Type: backupv1.UnitTypeDogu, Name: "ldap"},
+			{Type: backupv1.UnitTypeDoguV2},
+			{Type: backupv1.UnitTypeGlobalConfig},
+			{Type: backupv1.UnitTypeComponents},
+		},
+		InstalledDogusV2: []backupv1.DoguVersion{{Name: "cas", Version: "4.5.6"}},
+		InstalledDogusV3: []backupv1.DoguVersion{{Name: "ldap", Version: "1.2.3"}},
+		Components:       []backupv1.ComponentVersion{{Name: "k8s-loki", Version: "7.8.9"}},
+		Fqdn:             "ces.example.com",
+		Domain:           "example.com",
+	}
+	unitBackups, err := desiredUnitBackups(newBackupForTest("ns", backupName), expected, "default")
+	require.NoError(t, err)
+
+	for i := range unitBackups {
+		// every unit alone carries the common state, the global config unit additionally fqdn and domain
+		actual, err := state.FromUnits([]velerov1.Backup{*unitBackups[i]})
+		require.NoError(t, err)
+		if unitBackups[i].Labels[backupv1.BackupTypeLabelKey] == string(backupv1.UnitTypeGlobalConfig) {
+			assert.Equal(t, expected, actual)
+		} else {
+			withoutGlobalConfig := expected
+			withoutGlobalConfig.Fqdn, withoutGlobalConfig.Domain = "", ""
+			assert.Equal(t, withoutGlobalConfig, actual)
+		}
+	}
 }

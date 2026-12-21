@@ -23,8 +23,9 @@ func TestVeleroBackupController(t *testing.T) {
 				annotations.DogusAnnotation:       "dogus",
 				"unrelated":                       "ignored",
 			},
+			Status: velerov1.BackupStatus{Phase: velerov1.BackupPhaseCompleted},
 		}
-		fakeClient := newFakeClientBuilder(t).WithObjects(veleroBackup).Build()
+		fakeClient := newFakeClientBuilder(t).WithObjects(veleroBackup).WithStatusSubresource(&backupv1.Backup{}).Build()
 		reconciler := NewVeleroBackupReconciler(fakeClient)
 		controller := NewVeleroBackupController(fakeClient, reconciler)
 
@@ -41,6 +42,7 @@ func TestVeleroBackupController(t *testing.T) {
 		assert.Equal(t, "blueprint", backup.Annotations[annotations.BlueprintIdAnnotation])
 		assert.Equal(t, "dogus", backup.Annotations[annotations.DogusAnnotation])
 		assert.NotContains(t, backup.Annotations, "unrelated")
+		assertCondition(t, backup, backupv1.ConditionSucceeded, metav1.ConditionTrue, reasonVeleroStatusSynced)
 	})
 
 	t.Run("deletes the cloudogu backup after the Velero backup disappeared", func(t *testing.T) {

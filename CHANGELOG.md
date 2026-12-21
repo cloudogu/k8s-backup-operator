@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - [#211] Restore backup units one after another, each by its own Velero restore
   - [#216] Annotate the `ServiceAccountRequests` of restored dogus and components with
     `k8s.cloudogu.com/deletion-policy: keep-service-account` before the cleanup, so that their accounts are kept
+  - [#233] Synchronize the Cloudogu backups with the Velero backups of their units, e.g. for disaster recovery.
+    Missing backups are created with `syncedFromProvider: true`, and their status is rebuilt from the annotations of
+    the units. Missing units are marked as `Missing` and the backup as failed until they appear.
 
 ### Changed
 - [#174] (WIP) Create backups with backup units
@@ -21,7 +24,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - Switch to controller-runtime client
   - [#175] Use go 1.27.3 and update go dependencies
   - Transition to mockery v3
-  - [#177] Do not sync unit backups with label `k8s.cloudogu.com/backup` to avoid errors during backup unit implementation.
   - [#182] Rename `ensureBackupSetup` to `ensureBackupMetada` and only write labels and the finalizer to the Cloudogu Backup resource with it.
       - Other information like the Dogu versions or the Blueprint-ID will be gathered by later steps.
   - [#184] Before starting backups check if backup units from other backups are running.
@@ -40,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     unready Velero, undecided Velero restores nor unready workloads are awaited anymore. Undecided Velero restores
     are deleted, so that they cannot run later on. Once the ecosystem was
     touched, the workloads are recovered and the maintenance mode is deactivated before the restore fails.
+  - [#233] Synchronized backups are not run or finalized by the backup reconciler anymore. The status of synchronized
+    legacy backups is written by the Velero backup syncer instead of the backup reconciler.
 
 ## [v3.5.1] - 2026-09-22
 ### Changed

@@ -979,72 +979,6 @@ func (_c *mockReconciler_ensureProviderBackupDeleted_Call) RunAndReturn(run func
 	return _c
 }
 
-// ensureVeleroStatusSynced provides a mock function for the type mockReconciler
-func (_mock *mockReconciler) ensureVeleroStatusSynced(ctx context.Context, backup *v1.Backup) (action, error) {
-	ret := _mock.Called(ctx, backup)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ensureVeleroStatusSynced")
-	}
-
-	var r0 action
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *v1.Backup) (action, error)); ok {
-		return returnFunc(ctx, backup)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *v1.Backup) action); ok {
-		r0 = returnFunc(ctx, backup)
-	} else {
-		r0 = ret.Get(0).(action)
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, *v1.Backup) error); ok {
-		r1 = returnFunc(ctx, backup)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// mockReconciler_ensureVeleroStatusSynced_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ensureVeleroStatusSynced'
-type mockReconciler_ensureVeleroStatusSynced_Call struct {
-	*mock.Call
-}
-
-// ensureVeleroStatusSynced is a helper method to define mock.On call
-//   - ctx context.Context
-//   - backup *v1.Backup
-func (_e *mockReconciler_Expecter) ensureVeleroStatusSynced(ctx any, backup any) *mockReconciler_ensureVeleroStatusSynced_Call {
-	return &mockReconciler_ensureVeleroStatusSynced_Call{Call: _e.mock.On("ensureVeleroStatusSynced", ctx, backup)}
-}
-
-func (_c *mockReconciler_ensureVeleroStatusSynced_Call) Run(run func(ctx context.Context, backup *v1.Backup)) *mockReconciler_ensureVeleroStatusSynced_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 *v1.Backup
-		if args[1] != nil {
-			arg1 = args[1].(*v1.Backup)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *mockReconciler_ensureVeleroStatusSynced_Call) Return(actionMoqParam action, err error) *mockReconciler_ensureVeleroStatusSynced_Call {
-	_c.Call.Return(actionMoqParam, err)
-	return _c
-}
-
-func (_c *mockReconciler_ensureVeleroStatusSynced_Call) RunAndReturn(run func(ctx context.Context, backup *v1.Backup) (action, error)) *mockReconciler_ensureVeleroStatusSynced_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // newMockMaintenanceModeAdapter creates a new instance of mockMaintenanceModeAdapter. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
 // The first argument is typically a *testing.T value.
 func newMockMaintenanceModeAdapter(t interface {
@@ -2008,12 +1942,12 @@ func (_c *mockVeleroBackupReconciler_deleteBackupIfExists_Call) RunAndReturn(run
 	return _c
 }
 
-// ensureBackupExists provides a mock function for the type mockVeleroBackupReconciler
-func (_mock *mockVeleroBackupReconciler) ensureBackupExists(ctx context.Context, veleroBackup *v11.Backup) error {
+// ensureBackupSynced provides a mock function for the type mockVeleroBackupReconciler
+func (_mock *mockVeleroBackupReconciler) ensureBackupSynced(ctx context.Context, veleroBackup *v11.Backup) error {
 	ret := _mock.Called(ctx, veleroBackup)
 
 	if len(ret) == 0 {
-		panic("no return value specified for ensureBackupExists")
+		panic("no return value specified for ensureBackupSynced")
 	}
 
 	var r0 error
@@ -2025,19 +1959,19 @@ func (_mock *mockVeleroBackupReconciler) ensureBackupExists(ctx context.Context,
 	return r0
 }
 
-// mockVeleroBackupReconciler_ensureBackupExists_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ensureBackupExists'
-type mockVeleroBackupReconciler_ensureBackupExists_Call struct {
+// mockVeleroBackupReconciler_ensureBackupSynced_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ensureBackupSynced'
+type mockVeleroBackupReconciler_ensureBackupSynced_Call struct {
 	*mock.Call
 }
 
-// ensureBackupExists is a helper method to define mock.On call
+// ensureBackupSynced is a helper method to define mock.On call
 //   - ctx context.Context
 //   - veleroBackup *v11.Backup
-func (_e *mockVeleroBackupReconciler_Expecter) ensureBackupExists(ctx any, veleroBackup any) *mockVeleroBackupReconciler_ensureBackupExists_Call {
-	return &mockVeleroBackupReconciler_ensureBackupExists_Call{Call: _e.mock.On("ensureBackupExists", ctx, veleroBackup)}
+func (_e *mockVeleroBackupReconciler_Expecter) ensureBackupSynced(ctx any, veleroBackup any) *mockVeleroBackupReconciler_ensureBackupSynced_Call {
+	return &mockVeleroBackupReconciler_ensureBackupSynced_Call{Call: _e.mock.On("ensureBackupSynced", ctx, veleroBackup)}
 }
 
-func (_c *mockVeleroBackupReconciler_ensureBackupExists_Call) Run(run func(ctx context.Context, veleroBackup *v11.Backup)) *mockVeleroBackupReconciler_ensureBackupExists_Call {
+func (_c *mockVeleroBackupReconciler_ensureBackupSynced_Call) Run(run func(ctx context.Context, veleroBackup *v11.Backup)) *mockVeleroBackupReconciler_ensureBackupSynced_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -2055,12 +1989,12 @@ func (_c *mockVeleroBackupReconciler_ensureBackupExists_Call) Run(run func(ctx c
 	return _c
 }
 
-func (_c *mockVeleroBackupReconciler_ensureBackupExists_Call) Return(err error) *mockVeleroBackupReconciler_ensureBackupExists_Call {
+func (_c *mockVeleroBackupReconciler_ensureBackupSynced_Call) Return(err error) *mockVeleroBackupReconciler_ensureBackupSynced_Call {
 	_c.Call.Return(err)
 	return _c
 }
 
-func (_c *mockVeleroBackupReconciler_ensureBackupExists_Call) RunAndReturn(run func(ctx context.Context, veleroBackup *v11.Backup) error) *mockVeleroBackupReconciler_ensureBackupExists_Call {
+func (_c *mockVeleroBackupReconciler_ensureBackupSynced_Call) RunAndReturn(run func(ctx context.Context, veleroBackup *v11.Backup) error) *mockVeleroBackupReconciler_ensureBackupSynced_Call {
 	_c.Call.Return(run)
 	return _c
 }

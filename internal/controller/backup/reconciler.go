@@ -380,17 +380,8 @@ func formatProviderErrors(providerErrors []string) string {
 // ensureOrphanedBackupDeleted deletes a terminal backup whose provider backup has disappeared.
 // A completed backup without providerBackup cannot be restored.
 func (c *defaultReconciler) ensureOrphanedBackupDeleted(ctx context.Context, backup *backupv1.Backup) (action, error) {
-	// A backup that never started never had a provider backup. That is the case for a run that was canceled
-	// before it reached the provider. Backup can stay for failure history reasons.
-	if backup.Status.StartTimestamp.IsZero() {
-		logging.Debug(ctx, "ensureOrphanedBackupDeleted: the backup never started -> NEXT")
-		return Next, nil
-	}
-
-	// Canceled runs are kept for the failure history, while their provider backups get deleted. So
-	// they have to be excluded here explicitly.
-	if meta.IsStatusConditionTrue(backup.Status.Conditions, backupv1.ConditionCanceled) {
-		logging.Debug(ctx, "ensureOrphanedBackupDeleted: the backup was canceled -> NEXT")
+	if allowed, reason := isOrphanDeletionAllowed(backup); !allowed {
+		logging.Debug(ctx, fmt.Sprintf("ensureOrphanedBackupDeleted: %s -> NEXT", reason))
 		return Next, nil
 	}
 
@@ -400,11 +391,9 @@ func (c *defaultReconciler) ensureOrphanedBackupDeleted(ctx context.Context, bac
 		return Abort, fmt.Errorf("failed to list the velero unit backups to check if they still exists for cloudogu backup: %w", err)
 	}
 
-	for _, providerBackup := range providerBackups.Items {
-		if isOwnProviderBackup(backup, &providerBackup) || isLegacyProviderBackup(backup, &providerBackup) {
-			logging.Debug(ctx, "ensureOrphanedBackupDeleted: the provider backup still exists -> NEXT")
-			return Next, nil
-		}
+	if hasProviderBackup(backup, providerBackups.Items) {
+		logging.Debug(ctx, "ensureOrphanedBackupDeleted: the provider backup still exists -> NEXT")
+		return Next, nil
 	}
 
 	logging.Debug(ctx, "ensureOrphanedBackupDeleted: the provider backup is gone -> delete the backup, ABORT")
@@ -671,6 +660,45 @@ func isLegacyProviderBackup(backup *backupv1.Backup, providerBackup *velerov1.Ba
 	return !isUnit && providerBackup.Name == backup.Name
 }
 
+// hasProviderBackup reports whether at least one provider backup of the backup still exists, either
+// its legacy provider backup or one of its unit backups.
+func hasProviderBackup(backup *backupv1.Backup, providerBackups []velerov1.Backup) bool {
+	for i := range providerBackups {
+		if isOwnProviderBackup(backup, &providerBackups[i]) || isLegacyProviderBackup(backup, &providerBackups[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// isOrphanDeletionAllowed decides whether a backup may be deleted once none of its provider backups
+// exist anymore. If not, it returns the reason. The main reconciler and the unit backup sync share
+// these rules, so both keep the same backups.
+func isOrphanDeletionAllowed(backup *backupv1.Backup) (bool, string) {
+	if !backup.DeletionTimestamp.IsZero() {
+		return false, "the backup is already being deleted"
+	}
+
+	// A running backup has not written its provider backups yet.
+	if !hasBackupSucceededOrFailed(meta.FindStatusCondition(backup.Status.Conditions, backupv1.ConditionSucceeded)) {
+		return false, "the backup is not terminated"
+	}
+
+	// A backup that never started never had a provider backup. That is the case for a run that was canceled
+	// before it reached the provider, e.g. because of invalid exclusions or an expired time window.
+	// Backup can stay for failure history reasons.
+	if backup.Status.StartTimestamp.IsZero() {
+		return false, "the backup never started"
+	}
+
+	// Canceled runs are kept for the failure history, while their provider backups get deleted on purpose.
+	if meta.IsStatusConditionTrue(backup.Status.Conditions, backupv1.ConditionCanceled) {
+		return false, "the backup was canceled"
+	}
+
+	return true, ""
+}
+
 func (c *defaultReconciler) ensureMaintenanceActivated(ctx context.Context, backup *backupv1.Backup) (action, error) {
 	isActive, err := c.maintenanceGateway.isMaintenanceModeActive(ctx)
 	if err != nil {
@@ -831,12 +859,19 @@ func (c *defaultReconciler) unitCreationStatusUpdate(
 // patchStatusIfChanged applies the update to a copy of the current status and patches the status only if the
 // update changes it.
 func (c *defaultReconciler) patchStatusIfChanged(ctx context.Context, backup *backupv1.Backup, update statusUpdate) error {
+	_, err := patchStatusIfChanged(ctx, c.client, backup, update)
+	return err
+}
+
+// patchStatusIfChanged applies the update to a copy of the current status and patches the status only if the
+// update changes it. It reports whether the status was patched.
+func patchStatusIfChanged(ctx context.Context, k8sClient client.Client, backup *backupv1.Backup, update statusUpdate) (bool, error) {
 	desired := backup.Status.DeepCopy()
 	update(desired)
 	if reflect.DeepEqual(*desired, backup.Status) {
-		return nil
+		return false, nil
 	}
-	return c.patchStatus(ctx, backup, update)
+	return true, newConditionsUpdater(k8sClient).updateStatus(ctx, backup, update)
 }
 
 // unitCreationError describes a unit whose provider backup could not be created.
@@ -1110,83 +1145,6 @@ func (c *defaultReconciler) ensureConditionsInitialized(ctx context.Context, bac
 
 	logging.Info(ctx, "initialized the backup conditions")
 	return Next, nil
-}
-
-func (c *defaultReconciler) ensureVeleroStatusSynced(
-	ctx context.Context,
-	backup *backupv1.Backup,
-) (action, error) {
-	// Backups created locally do not need their status synchronized from Velero.
-	if !backup.Spec.SyncedFromProvider {
-		return Next, nil
-	}
-
-	// otherwise refresh conditions and status
-	veleroBackup := &velerov1.Backup{}
-	if err := c.client.Get(ctx, backup.GetNamespacedName(), veleroBackup); err != nil {
-		return Abort, fmt.Errorf("get velero backup to sync status: %w", err)
-	}
-
-	prepared := metav1.Condition{
-		Type:    backupv1.ConditionPrepared,
-		Status:  metav1.ConditionTrue,
-		Reason:  reasonVeleroStatusSynced,
-		Message: "The backup already exists in Velero.",
-	}
-	succeeded, nextAction, report := veleroStatusSyncOutcome(veleroBackup.Status.Phase)
-
-	// Set providerSucceeded and Succeeded together to keep the guards working correctly
-	providerSucceeded := succeeded
-	providerSucceeded.Type = backupv1.ConditionProviderSucceeded
-
-	reportSync := conditions.WillChange(backup.Status.Conditions, succeeded)
-
-	if err := c.patchStatus(ctx, backup, func(status *backupv1.BackupStatus) {
-		meta.SetStatusCondition(&status.Conditions, prepared)
-		meta.SetStatusCondition(&status.Conditions, providerSucceeded)
-		meta.SetStatusCondition(&status.Conditions, succeeded)
-
-		if veleroBackup.Status.StartTimestamp != nil {
-			status.StartTimestamp = *veleroBackup.Status.StartTimestamp
-		}
-		if veleroBackup.Status.CompletionTimestamp != nil {
-			status.CompletionTimestamp = *veleroBackup.Status.CompletionTimestamp
-		}
-	}); err != nil {
-		return Abort, fmt.Errorf("patch backup status synchronized from Velero: %w", err)
-	}
-
-	logging.Debug(ctx, fmt.Sprintf("synchronized backup status from Velero- Phase: %s", veleroBackup.Status.Phase))
-	if reportSync {
-		logging.Info(ctx, report, "phase", veleroBackup.Status.Phase)
-	}
-	if nextAction == Retry {
-		logging.Debug(ctx, "Retrying backup reconciliation", "reason", "the synchronized provider backup is still in progress")
-	}
-	return nextAction, nil
-}
-
-func veleroStatusSyncOutcome(phase velerov1.BackupPhase) (metav1.Condition, action, string) {
-	succeeded := metav1.Condition{
-		Type:   backupv1.ConditionSucceeded,
-		Status: metav1.ConditionUnknown,
-	}
-	switch {
-	case phase == velerov1.BackupPhaseCompleted:
-		succeeded.Status = metav1.ConditionTrue
-		succeeded.Reason = reasonVeleroStatusSynced
-		succeeded.Message = "The succeeded backup status was synchronized from Velero."
-		return succeeded, Abort, "synchronized the succeeded velero backup status"
-	case slices.Contains(veleroBackupFailedPhases, phase):
-		succeeded.Status = metav1.ConditionFalse
-		succeeded.Reason = reasonVeleroBackupFailed
-		succeeded.Message = fmt.Sprintf("The Velero backup failed in phase %s.", phase)
-		return succeeded, Abort, "synchronized the failed velero backup status"
-	default:
-		succeeded.Reason = reasonVeleroBackupRunning
-		succeeded.Message = fmt.Sprintf("The Velero backup is in phase %s.", phase)
-		return succeeded, Retry, "waiting for the synchronized velero backup to complete"
-	}
 }
 
 func (c *defaultReconciler) handleTimeWindowExpiredBackupNotStarted(ctx context.Context, backup *backupv1.Backup) (action, error) {

@@ -312,6 +312,12 @@ func configureBackupReconcilers(k8sManager controllerManager, recorder eventReco
 		return fmt.Errorf("error setting up velero backup controller with manager: %w", err)
 	}
 
+	unitSyncController := backupcontroller.NewUnitSyncController(k8sClient)
+	err = unitSyncController.SetupWithManager(k8sManager)
+	if err != nil {
+		return fmt.Errorf("error setting up unit backup sync controller with manager: %w", err)
+	}
+
 	return nil
 }
 
