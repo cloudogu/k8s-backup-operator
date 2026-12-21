@@ -5,7 +5,6 @@ import (
 	"time"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
-	"github.com/cloudogu/k8s-backup-operator/internal/controller/backup/state"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
@@ -61,9 +60,6 @@ func TestReconcilerEnsureBackupAreCanceledAfterTimeWindowExpired(t *testing.T) {
 		mockGetter := newMockRetryTimeLimitGetter(t)
 		mockGetter.EXPECT().GetRetryLimit(t.Context()).Return(10*time.Minute, nil)
 		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, clockMock, "default", "velero", mockGetter)
-		stateMock := newMockBackupStateCollector(t)
-		stateMock.EXPECT().Collect(t.Context(), backup).Return(state.BackupState{}, nil)
-		reconciler.stateCollector = stateMock
 
 		require.True(t, backup.Status.StartTimestamp.IsZero())
 
@@ -100,9 +96,6 @@ func TestReconcilerEnsureBackupAreCanceledAfterTimeWindowExpired(t *testing.T) {
 		mockGetter := newMockRetryTimeLimitGetter(t)
 		mockGetter.EXPECT().GetRetryLimit(t.Context()).Return(10*time.Minute, nil)
 		reconciler := NewReconciler(fakeClient, newTestEventRecorder(), nil, clockMock, "default", "velero", mockGetter)
-		stateMock := newMockBackupStateCollector(t)
-		stateMock.EXPECT().Collect(t.Context(), backup).Return(state.BackupState{}, nil)
-		reconciler.stateCollector = stateMock
 
 		nextAction, err := reconciler.ensureBackupIsCanceledAfterTimeWindowExpired(t.Context(), backup)
 
