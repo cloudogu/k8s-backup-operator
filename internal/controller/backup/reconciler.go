@@ -859,12 +859,19 @@ func (c *defaultReconciler) unitCreationStatusUpdate(
 // patchStatusIfChanged applies the update to a copy of the current status and patches the status only if the
 // update changes it.
 func (c *defaultReconciler) patchStatusIfChanged(ctx context.Context, backup *backupv1.Backup, update statusUpdate) error {
+	_, err := patchStatusIfChanged(ctx, c.client, backup, update)
+	return err
+}
+
+// patchStatusIfChanged applies the update to a copy of the current status and patches the status only if the
+// update changes it. It reports whether the status was patched.
+func patchStatusIfChanged(ctx context.Context, k8sClient client.Client, backup *backupv1.Backup, update statusUpdate) (bool, error) {
 	desired := backup.Status.DeepCopy()
 	update(desired)
 	if reflect.DeepEqual(*desired, backup.Status) {
-		return nil
+		return false, nil
 	}
-	return c.patchStatus(ctx, backup, update)
+	return true, newConditionsUpdater(k8sClient).updateStatus(ctx, backup, update)
 }
 
 // unitCreationError describes a unit whose provider backup could not be created.

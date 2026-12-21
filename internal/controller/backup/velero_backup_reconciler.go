@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
 	"github.com/cloudogu/k8s-backup-operator/internal/annotations"
@@ -86,10 +87,8 @@ func (r *defaultVeleroBackupReconciler) ensureDeleteBackupRequestExists(ctx cont
 	}
 
 	deleteRequest = &velerov1.DeleteBackupRequest{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      key.Name,
-			Namespace: key.Namespace,
-		},
+		Name:      key.Name,
+		Namespace: key.Namespace,
 		Spec: velerov1.DeleteBackupRequestSpec{
 			BackupName: key.Name,
 		},
@@ -103,8 +102,6 @@ func (r *defaultVeleroBackupReconciler) ensureDeleteBackupRequestExists(ctx cont
 
 func copyDefaultLabels() map[string]string {
 	labels := make(map[string]string, len(defaultLabels))
-	for key, value := range defaultLabels {
-		labels[key] = value
-	}
+	maps.Copy(labels, defaultLabels)
 	return labels
 }

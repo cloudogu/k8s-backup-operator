@@ -61,8 +61,8 @@ func (c *VeleroBackupController) Reconcile(ctx context.Context, req ctrl.Request
 
 // SetupWithManager sets up the controller with the Manager.
 //
-// Unit backups are filtered out until their sync is implemented, so only legacy Velero backups
-// without unit label are synced. Filtering on events instead of in Reconcile also skips deletions
+// Unit backups are synchronized by the UnitSyncController, so only legacy Velero backups
+// without unit label are synced here. Filtering on events instead of in Reconcile also skips deletions
 // of unit backups, whose labels are no longer readable once the Velero backup is gone.
 func (c *VeleroBackupController) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
