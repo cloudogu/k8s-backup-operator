@@ -532,5 +532,597 @@ func Test_defaultReconciler_ensureBackupIsCanceledAfterTimeWindowExpired(t *test
 }
 
 func Test_defaultReconciler_ensureCanceledProviderBackupStatus(t *testing.T) {
-	// TODO: implement
+	const limit = 10 * time.Minute
+	start := time.Unix(1797588133, 0)
+	identClientBuilder := func(_ *testing.T, builder *fake.ClientBuilder) *fake.ClientBuilder { return builder }
+	type fields struct {
+		clientBuilder        func(*testing.T, *fake.ClientBuilder) *fake.ClientBuilder
+		recorder             func(*testing.T) eventRecorder
+		retryTimeLimitGetter func(*testing.T) retryTimeLimitGetter
+	}
+	tests := []struct {
+		name               string
+		fields             fields
+		backup             *backupv1.Backup
+		wantAction         action
+		wantErr            assert.ErrorAssertionFunc
+		wantBackupStatus   backupv1.BackupStatus
+		wantDeleteRequests []velerov1.DeleteBackupRequest
+	}{
+		{
+			name: "fail to list provider backups",
+			fields: fields{
+				clientBuilder: func(t *testing.T, builder *fake.ClientBuilder) *fake.ClientBuilder {
+					builder.WithInterceptorFuncs(interceptor.Funcs{
+						List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+							if _, ok := list.(*velerov1.BackupList); !ok {
+								return cl.List(ctx, list, opts...)
+							}
+							return assert.AnError
+						},
+					})
+					return builder
+				},
+				recorder: func(t *testing.T) eventRecorder {
+					return newMockEventRecorder(t)
+				},
+				retryTimeLimitGetter: func(t *testing.T) retryTimeLimitGetter {
+					m := newMockRetryTimeLimitGetter(t)
+
+					return m
+				},
+			},
+			backup: &backupv1.Backup{
+				Name:      testBackupName,
+				Namespace: testNamespace,
+				Status: backupv1.BackupStatus{
+					Status: "failed",
+				},
+			},
+			wantAction: Abort,
+			wantErr: func(t assert.TestingT, err error, i ...any) bool {
+				return assert.ErrorIs(t, err, assert.AnError, i...) &&
+					assert.ErrorContains(t, err, "list velero backups of the canceled backup test-backup", i...)
+			},
+			wantBackupStatus: backupv1.BackupStatus{
+				Status: "failed",
+			},
+		},
+		{
+			name: "fail to get retry time limit",
+			fields: fields{
+				clientBuilder: identClientBuilder,
+				recorder: func(t *testing.T) eventRecorder {
+					return newMockEventRecorder(t)
+				},
+				retryTimeLimitGetter: func(t *testing.T) retryTimeLimitGetter {
+					m := newMockRetryTimeLimitGetter(t)
+					m.EXPECT().GetRetryLimit(t.Context()).Return(0, assert.AnError).Once()
+					return m
+				},
+			},
+			backup: &backupv1.Backup{
+				Name:      testBackupName,
+				Namespace: testNamespace,
+				Status: backupv1.BackupStatus{
+					Status: "failed",
+				},
+			},
+			wantAction: Abort,
+			wantErr: func(t assert.TestingT, err error, i ...any) bool {
+				return assert.ErrorIs(t, err, assert.AnError, i...) &&
+					assert.ErrorContains(t, err, "get backup retry time limit", i...)
+			},
+			wantBackupStatus: backupv1.BackupStatus{
+				Status: "failed",
+			},
+		},
+		{
+			name: "fail to create DeleteBackupRequest for not started provider backup",
+			fields: fields{
+				clientBuilder: func(t *testing.T, builder *fake.ClientBuilder) *fake.ClientBuilder {
+					builder.WithObjects(
+						&velerov1.Backup{
+							Name:      "not-started",
+							Namespace: testNamespace,
+							Labels: map[string]string{
+								backupv1.BackupLabelKey:     testBackupName,
+								backupv1.BackupTypeLabelKey: string(backupv1.UnitTypeDogu),
+								backupv1.DoguNameLabelKey:   "not-started",
+							},
+						},
+					)
+					builder.WithInterceptorFuncs(interceptor.Funcs{
+						Create: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.CreateOption) error {
+							assert.IsType(t, &velerov1.DeleteBackupRequest{}, obj)
+							assert.Equal(t, "not-started", obj.GetName())
+							return assert.AnError
+						},
+					})
+					return builder
+				},
+				recorder: func(t *testing.T) eventRecorder {
+					m := newMockEventRecorder(t)
+					m.EXPECT().Eventf(mock.Anything, mock.Anything, corev1.EventTypeWarning, reasonProviderBackupDeletionFailed, actionDeleteProviderBackup, "Failed to create provider delete request for cancelled backup").Once()
+					return m
+				},
+				retryTimeLimitGetter: func(t *testing.T) retryTimeLimitGetter {
+					m := newMockRetryTimeLimitGetter(t)
+					m.EXPECT().GetRetryLimit(t.Context()).Return(limit, nil).Once()
+					return m
+				},
+			},
+			backup: &backupv1.Backup{
+				Name:      testBackupName,
+				Namespace: testNamespace,
+				Status: backupv1.BackupStatus{
+					Status: "failed",
+				},
+			},
+			wantAction: Abort,
+			wantErr: func(t assert.TestingT, err error, i ...any) bool {
+				return assert.ErrorIs(t, err, assert.AnError, i...) &&
+					assert.ErrorContains(t, err, "delete not started cancelled provider backup not-started", i...)
+			},
+			wantBackupStatus: backupv1.BackupStatus{
+				Status: "failed",
+			},
+		},
+		{
+			name: "fail to patch canceled backup status",
+			fields: fields{
+				clientBuilder: func(t *testing.T, builder *fake.ClientBuilder) *fake.ClientBuilder {
+					builder.WithObjects(
+						&velerov1.Backup{
+							Name:      "components",
+							Namespace: testNamespace,
+							Labels: map[string]string{
+								backupv1.BackupLabelKey:     testBackupName,
+								backupv1.BackupTypeLabelKey: string(backupv1.UnitTypeComponents),
+							},
+							Status: velerov1.BackupStatus{
+								Phase:               velerov1.BackupPhaseCompleted,
+								StartTimestamp:      &metav1.Time{Time: start},
+								CompletionTimestamp: &metav1.Time{Time: start.Add(limit + time.Second)},
+							},
+						},
+					)
+					builder.WithInterceptorFuncs(interceptor.Funcs{
+						SubResourcePatch: func(context.Context, client.Client, string, client.Object, client.Patch, ...client.SubResourcePatchOption) error {
+							return assert.AnError
+						},
+					})
+					return builder
+				},
+				recorder: func(t *testing.T) eventRecorder {
+					return newMockEventRecorder(t)
+				},
+				retryTimeLimitGetter: func(t *testing.T) retryTimeLimitGetter {
+					m := newMockRetryTimeLimitGetter(t)
+					m.EXPECT().GetRetryLimit(t.Context()).Return(limit, nil).Once()
+					return m
+				},
+			},
+			backup: &backupv1.Backup{
+				Name:      testBackupName,
+				Namespace: testNamespace,
+				Status: backupv1.BackupStatus{
+					Status:     "failed",
+					Components: &backupv1.ComponentsUnitStatus{State: "Failed"},
+				},
+			},
+			wantAction: Abort,
+			wantErr: func(t assert.TestingT, err error, i ...any) bool {
+				return assert.ErrorIs(t, err, assert.AnError, i...) &&
+					assert.ErrorContains(t, err, "patch status for canceled backup", i...)
+			},
+			wantBackupStatus: backupv1.BackupStatus{
+				Status:     "failed",
+				Components: &backupv1.ComponentsUnitStatus{State: "Failed"},
+			},
+		},
+		{
+			name: "no matching provider backups",
+			fields: fields{
+				clientBuilder: func(t *testing.T, builder *fake.ClientBuilder) *fake.ClientBuilder {
+					builder.WithObjects(
+						&velerov1.Backup{
+							Name:      "components",
+							Namespace: testNamespace,
+							Labels: map[string]string{
+								backupv1.BackupLabelKey:     "another-backup",
+								backupv1.BackupTypeLabelKey: string(backupv1.UnitTypeComponents),
+							},
+							Status: velerov1.BackupStatus{
+								Phase:               velerov1.BackupPhaseCompleted,
+								StartTimestamp:      &metav1.Time{Time: start},
+								CompletionTimestamp: &metav1.Time{Time: start.Add(limit + time.Second)},
+							},
+						},
+					)
+					return builder
+				},
+				recorder: func(t *testing.T) eventRecorder {
+					return newMockEventRecorder(t)
+				},
+				retryTimeLimitGetter: func(t *testing.T) retryTimeLimitGetter {
+					m := newMockRetryTimeLimitGetter(t)
+					m.EXPECT().GetRetryLimit(t.Context()).Return(limit, nil).Once()
+					return m
+				},
+			},
+			backup: &backupv1.Backup{
+				Name:      testBackupName,
+				Namespace: testNamespace,
+				Status: backupv1.BackupStatus{
+					Status:     "failed",
+					Components: &backupv1.ComponentsUnitStatus{State: "Failed"},
+				},
+			},
+			wantAction: Next,
+			wantErr:    assert.NoError,
+			wantBackupStatus: backupv1.BackupStatus{
+				Status:     "failed",
+				Components: &backupv1.ComponentsUnitStatus{State: "Failed"},
+			},
+		},
+		{
+			name: "request deletion only for the provider backup that has not started",
+			fields: fields{
+				clientBuilder: func(t *testing.T, builder *fake.ClientBuilder) *fake.ClientBuilder {
+					builder.WithObjects(
+						&velerov1.Backup{
+							Name:      "not-started",
+							Namespace: testNamespace,
+							Labels: map[string]string{
+								backupv1.BackupLabelKey:     testBackupName,
+								backupv1.BackupTypeLabelKey: string(backupv1.UnitTypeDogu),
+								backupv1.DoguNameLabelKey:   "not-started",
+							},
+						},
+						&velerov1.Backup{
+							Name:      "components",
+							Namespace: testNamespace,
+							Labels: map[string]string{
+								backupv1.BackupLabelKey:     testBackupName,
+								backupv1.BackupTypeLabelKey: string(backupv1.UnitTypeComponents),
+							},
+							Status: velerov1.BackupStatus{
+								Phase:          velerov1.BackupPhaseInProgress,
+								StartTimestamp: &metav1.Time{Time: start},
+							},
+						},
+						&velerov1.Backup{
+							Name:      "untyped",
+							Namespace: testNamespace,
+							Labels: map[string]string{
+								backupv1.BackupLabelKey: testBackupName,
+							},
+							Status: velerov1.BackupStatus{
+								Phase:               velerov1.BackupPhaseCompleted,
+								StartTimestamp:      &metav1.Time{Time: start},
+								CompletionTimestamp: &metav1.Time{Time: start.Add(limit + time.Second)},
+							},
+						},
+					)
+					return builder
+				},
+				recorder: func(t *testing.T) eventRecorder {
+					return newMockEventRecorder(t)
+				},
+				retryTimeLimitGetter: func(t *testing.T) retryTimeLimitGetter {
+					m := newMockRetryTimeLimitGetter(t)
+					m.EXPECT().GetRetryLimit(t.Context()).Return(limit, nil).Once()
+					return m
+				},
+			},
+			backup: &backupv1.Backup{
+				Name:      testBackupName,
+				Namespace: testNamespace,
+				Status: backupv1.BackupStatus{
+					Status:     "failed",
+					Components: &backupv1.ComponentsUnitStatus{State: "Failed"},
+				},
+			},
+			wantAction: Next,
+			wantErr:    assert.NoError,
+			wantBackupStatus: backupv1.BackupStatus{
+				Status:     "failed",
+				Components: &backupv1.ComponentsUnitStatus{State: "Failed"},
+			},
+			wantDeleteRequests: []velerov1.DeleteBackupRequest{
+				{
+					Name:            "not-started",
+					Namespace:       testNamespace,
+					ResourceVersion: "1",
+					Spec:            velerov1.DeleteBackupRequestSpec{BackupName: "not-started"},
+				},
+			},
+		},
+		{
+			name: "skip provider backups finishing before or exactly at the retry limit",
+			fields: fields{
+				clientBuilder: func(t *testing.T, builder *fake.ClientBuilder) *fake.ClientBuilder {
+					builder.WithObjects(
+						&velerov1.Backup{
+							Name:      "cockpit",
+							Namespace: testNamespace,
+							Labels: map[string]string{
+								backupv1.BackupLabelKey:     testBackupName,
+								backupv1.BackupTypeLabelKey: string(backupv1.UnitTypeDogu),
+								backupv1.DoguNameLabelKey:   "cockpit",
+							},
+							Status: velerov1.BackupStatus{
+								Phase:               velerov1.BackupPhaseCompleted,
+								StartTimestamp:      &metav1.Time{Time: start},
+								CompletionTimestamp: &metav1.Time{Time: start.Add(limit - time.Second)},
+							},
+						},
+						&velerov1.Backup{
+							Name:      "components",
+							Namespace: testNamespace,
+							Labels: map[string]string{
+								backupv1.BackupLabelKey:     testBackupName,
+								backupv1.BackupTypeLabelKey: string(backupv1.UnitTypeComponents),
+							},
+							Status: velerov1.BackupStatus{
+								Phase:               velerov1.BackupPhaseCompleted,
+								StartTimestamp:      &metav1.Time{Time: start},
+								CompletionTimestamp: &metav1.Time{Time: start.Add(limit)},
+							},
+						},
+					)
+					return builder
+				},
+				recorder: func(t *testing.T) eventRecorder {
+					return newMockEventRecorder(t)
+				},
+				retryTimeLimitGetter: func(t *testing.T) retryTimeLimitGetter {
+					m := newMockRetryTimeLimitGetter(t)
+					m.EXPECT().GetRetryLimit(t.Context()).Return(limit, nil).Once()
+					return m
+				},
+			},
+			backup: &backupv1.Backup{
+				Name:      testBackupName,
+				Namespace: testNamespace,
+				Status: backupv1.BackupStatus{
+					Status:     "failed",
+					Dogus:      []backupv1.DoguUnitStatus{{Name: "cockpit", State: "Failed"}},
+					Components: &backupv1.ComponentsUnitStatus{State: "Failed"},
+				},
+			},
+			wantAction: Next,
+			wantErr:    assert.NoError,
+			wantBackupStatus: backupv1.BackupStatus{
+				Status:     "failed",
+				Dogus:      []backupv1.DoguUnitStatus{{Name: "cockpit", State: "Failed"}},
+				Components: &backupv1.ComponentsUnitStatus{State: "Failed"},
+			},
+		},
+		{
+			name: "skip timed out dogus with missing or nonterminal status",
+			fields: fields{
+				clientBuilder: func(t *testing.T, builder *fake.ClientBuilder) *fake.ClientBuilder {
+					builder.WithObjects(
+						&velerov1.Backup{
+							Name:      "missing",
+							Namespace: testNamespace,
+							Labels: map[string]string{
+								backupv1.BackupLabelKey:     testBackupName,
+								backupv1.BackupTypeLabelKey: string(backupv1.UnitTypeDogu),
+								backupv1.DoguNameLabelKey:   "missing",
+							},
+							Status: velerov1.BackupStatus{
+								Phase:               velerov1.BackupPhaseCompleted,
+								StartTimestamp:      &metav1.Time{Time: start},
+								CompletionTimestamp: &metav1.Time{Time: start.Add(limit + time.Second)},
+							},
+						},
+						&velerov1.Backup{
+							Name:      "running",
+							Namespace: testNamespace,
+							Labels: map[string]string{
+								backupv1.BackupLabelKey:     testBackupName,
+								backupv1.BackupTypeLabelKey: string(backupv1.UnitTypeDogu),
+								backupv1.DoguNameLabelKey:   "running",
+							},
+							Status: velerov1.BackupStatus{
+								Phase:               velerov1.BackupPhaseCompleted,
+								StartTimestamp:      &metav1.Time{Time: start},
+								CompletionTimestamp: &metav1.Time{Time: start.Add(limit + time.Second)},
+							},
+						},
+					)
+					return builder
+				},
+				recorder: func(t *testing.T) eventRecorder {
+					return newMockEventRecorder(t)
+				},
+				retryTimeLimitGetter: func(t *testing.T) retryTimeLimitGetter {
+					m := newMockRetryTimeLimitGetter(t)
+					m.EXPECT().GetRetryLimit(t.Context()).Return(limit, nil).Once()
+					return m
+				},
+			},
+			backup: &backupv1.Backup{
+				Name:      testBackupName,
+				Namespace: testNamespace,
+				Status: backupv1.BackupStatus{
+					Status: "failed",
+					Dogus:  []backupv1.DoguUnitStatus{{Name: "running", Reason: "ProviderBackupInProgress"}},
+				},
+			},
+			wantAction: Next,
+			wantErr:    assert.NoError,
+			wantBackupStatus: backupv1.BackupStatus{
+				Status: "failed",
+				Dogus:  []backupv1.DoguUnitStatus{{Name: "running", Reason: "ProviderBackupInProgress"}},
+			},
+		},
+		{
+			name: "mark late successes inconsistent and propagate provider failure",
+			fields: fields{
+				clientBuilder: func(t *testing.T, builder *fake.ClientBuilder) *fake.ClientBuilder {
+					builder.WithObjects(
+						&velerov1.Backup{
+							Name:      "cockpit",
+							Namespace: testNamespace,
+							Labels: map[string]string{
+								backupv1.BackupLabelKey:     testBackupName,
+								backupv1.BackupTypeLabelKey: string(backupv1.UnitTypeDogu),
+								backupv1.DoguNameLabelKey:   "cockpit",
+							},
+							Status: velerov1.BackupStatus{
+								Phase:               velerov1.BackupPhaseCompleted,
+								StartTimestamp:      &metav1.Time{Time: start},
+								CompletionTimestamp: &metav1.Time{Time: start.Add(limit + time.Second)},
+							},
+						},
+						&velerov1.Backup{
+							Name:      "doguv2",
+							Namespace: testNamespace,
+							Labels: map[string]string{
+								backupv1.BackupLabelKey:     testBackupName,
+								backupv1.BackupTypeLabelKey: string(backupv1.UnitTypeDoguV2),
+							},
+							Status: velerov1.BackupStatus{
+								Phase:               velerov1.BackupPhaseCompleted,
+								StartTimestamp:      &metav1.Time{Time: start},
+								CompletionTimestamp: &metav1.Time{Time: start.Add(limit + time.Second)},
+							},
+						},
+						&velerov1.Backup{
+							Name:      "global-config",
+							Namespace: testNamespace,
+							Labels: map[string]string{
+								backupv1.BackupLabelKey:     testBackupName,
+								backupv1.BackupTypeLabelKey: string(backupv1.UnitTypeGlobalConfig),
+							},
+							Status: velerov1.BackupStatus{
+								Phase:               velerov1.BackupPhaseFailed,
+								StartTimestamp:      &metav1.Time{Time: start},
+								CompletionTimestamp: &metav1.Time{Time: start.Add(limit + time.Second)},
+							},
+						},
+						&velerov1.Backup{
+							Name:      "components",
+							Namespace: testNamespace,
+							Labels: map[string]string{
+								backupv1.BackupLabelKey:     testBackupName,
+								backupv1.BackupTypeLabelKey: string(backupv1.UnitTypeComponents),
+							},
+							Status: velerov1.BackupStatus{
+								Phase:               velerov1.BackupPhaseCompleted,
+								StartTimestamp:      &metav1.Time{Time: start},
+								CompletionTimestamp: &metav1.Time{Time: start.Add(limit + time.Second)},
+							},
+						},
+					)
+					return builder
+				},
+				recorder: func(t *testing.T) eventRecorder {
+					return newMockEventRecorder(t)
+				},
+				retryTimeLimitGetter: func(t *testing.T) retryTimeLimitGetter {
+					m := newMockRetryTimeLimitGetter(t)
+					m.EXPECT().GetRetryLimit(t.Context()).Return(limit, nil).Once()
+					return m
+				},
+			},
+			backup: &backupv1.Backup{
+				Name:      testBackupName,
+				Namespace: testNamespace,
+				Status: backupv1.BackupStatus{
+					Status: "failed",
+					Conditions: []metav1.Condition{{
+						Type: backupv1.ConditionCanceled, Status: metav1.ConditionTrue, Reason: reasonTimeWindowExpired,
+						LastTransitionTime: metav1.Time{Time: start},
+					}},
+					Dogus: []backupv1.DoguUnitStatus{
+						{Name: "running", Reason: "ProviderBackupInProgress"},
+						{Name: "cockpit", Version: "3.2.1", State: "Failed", ProviderRef: &backupv1.ProviderRef{Name: "cockpit"}},
+					},
+					V2Dogus: &backupv1.V2DogusUnitStatus{
+						State: "Failed", ProviderRef: &backupv1.ProviderRef{Name: "doguv2"},
+						Dogus: []backupv1.DoguVersion{{Name: "my-dogu", Version: "5.4.3"}},
+					},
+					GlobalConfig: &backupv1.GlobalConfigStatus{
+						State: "Inconsistent", FQDN: "test.example.com", Domain: "example.com",
+					},
+					Components: &backupv1.ComponentsUnitStatus{
+						State: "Failed", ProviderRef: &backupv1.ProviderRef{Name: "components"},
+						Components: []backupv1.ComponentVersion{{Name: "lop-idp", Version: "3.2.3"}},
+					},
+				},
+			},
+			wantAction: Next,
+			wantErr:    assert.NoError,
+			wantBackupStatus: backupv1.BackupStatus{
+				Status: "failed",
+				Conditions: []metav1.Condition{{
+					Type: backupv1.ConditionCanceled, Status: metav1.ConditionTrue, Reason: reasonTimeWindowExpired,
+					LastTransitionTime: metav1.Time{Time: start},
+				}},
+				Dogus: []backupv1.DoguUnitStatus{
+					{Name: "running", Reason: "ProviderBackupInProgress"},
+					{Name: "cockpit", Version: "3.2.1", State: "Inconsistent",
+						Reason:      "TimeWindowExpiredBackupInconsistent",
+						Message:     "Backup unit finished after timeout. It is restore-able but may be inconsistent.",
+						ProviderRef: &backupv1.ProviderRef{Name: "cockpit"}},
+				},
+				V2Dogus: &backupv1.V2DogusUnitStatus{
+					State:       "Inconsistent",
+					Reason:      "TimeWindowExpiredBackupInconsistent",
+					Message:     "Backup unit finished after timeout. It is restore-able but may be inconsistent.",
+					ProviderRef: &backupv1.ProviderRef{Name: "doguv2"},
+					Dogus:       []backupv1.DoguVersion{{Name: "my-dogu", Version: "5.4.3"}},
+				},
+				GlobalConfig: &backupv1.GlobalConfigStatus{
+					State:       "Failed",
+					Reason:      "ProviderBackupFailed",
+					Message:     "provider backup failed with status phase: Failed",
+					ProviderRef: &backupv1.ProviderRef{Name: "global-config"},
+					FQDN:        "test.example.com", Domain: "example.com",
+				},
+				Components: &backupv1.ComponentsUnitStatus{
+					State:       "Inconsistent",
+					Reason:      "TimeWindowExpiredBackupInconsistent",
+					Message:     "Backup unit finished after timeout. It is restore-able but may be inconsistent.",
+					ProviderRef: &backupv1.ProviderRef{Name: "components"},
+					Components:  []backupv1.ComponentVersion{{Name: "lop-idp", Version: "3.2.3"}},
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fakeClient := tt.fields.clientBuilder(t, newFakeClientBuilder(t).
+				WithObjects(tt.backup).
+				WithStatusSubresource(tt.backup),
+			).Build()
+			c := &defaultReconciler{
+				client:               fakeClient,
+				recorder:             tt.fields.recorder(t),
+				retryTimeLimitGetter: tt.fields.retryTimeLimitGetter(t),
+			}
+
+			got, err := c.ensureCanceledProviderBackupStatus(t.Context(), tt.backup)
+			tt.wantErr(t, err)
+			assert.Equal(t, tt.wantAction, got)
+
+			actualBackup := &backupv1.Backup{}
+			if assert.NoError(t, fakeClient.Get(t.Context(), tt.backup.GetNamespacedName(), actualBackup)) {
+				assert.Equal(t, tt.wantBackupStatus, actualBackup.Status)
+			}
+
+			requests := &velerov1.DeleteBackupRequestList{}
+			assert.NoError(t, fakeClient.List(t.Context(), requests))
+			assert.ElementsMatch(t, tt.wantDeleteRequests, requests.Items)
+			for _, request := range tt.wantDeleteRequests {
+				key := client.ObjectKey{Namespace: request.Namespace, Name: request.Spec.BackupName}
+				assert.NoError(t, fakeClient.Get(t.Context(), key, &velerov1.Backup{}))
+			}
+		})
+	}
 }
