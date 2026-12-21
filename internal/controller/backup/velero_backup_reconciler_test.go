@@ -3,14 +3,29 @@ package backup
 import (
 	"context"
 	"testing"
+	"time"
 
 	backupv1 "github.com/cloudogu/k8s-backup-lib/api/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
+
+func canceledBackupForReconcilerTest(namespace string, name string) *backupv1.Backup {
+	backup := newBackupForTest(namespace, name)
+	backup.Status.StartTimestamp = metav1.NewTime(time.Now())
+	meta.SetStatusCondition(&backup.Status.Conditions, metav1.Condition{
+		Type:   backupv1.ConditionCanceled,
+		Status: metav1.ConditionTrue,
+		Reason: reasonTimeWindowExpired,
+	})
+
+	return backup
+}
 
 func TestVeleroBackupReconcilerDeleteBackupIfExists(t *testing.T) {
 	key := types.NamespacedName{Namespace: "ns", Name: "backup"}
