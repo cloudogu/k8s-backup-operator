@@ -34,12 +34,13 @@ func Test_defaultReconciler_ensureBackupIsCanceledAfterTimeWindowExpired(t *test
 		retryTimeLimitGetter func(t *testing.T) retryTimeLimitGetter
 	}
 	tests := []struct {
-		name             string
-		fields           fields
-		backup           *backupv1.Backup
-		wantAction       action
-		wantErr          assert.ErrorAssertionFunc
-		wantBackupStatus backupv1.BackupStatus
+		name               string
+		fields             fields
+		backup             *backupv1.Backup
+		wantAction         action
+		wantErr            assert.ErrorAssertionFunc
+		wantBackupStatus   backupv1.BackupStatus
+		wantDeleteRequests []velerov1.DeleteBackupRequest
 	}{
 		{
 			name: "fail to get retry time",
@@ -148,7 +149,10 @@ func Test_defaultReconciler_ensureBackupIsCanceledAfterTimeWindowExpired(t *test
 				clientBuilder: func(t *testing.T, builder *fake.ClientBuilder) *fake.ClientBuilder {
 					return builder.WithInterceptorFuncs(interceptor.Funcs{
 						List: func(ctx context.Context, client client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-							return assert.AnError
+							if _, ok := list.(*velerov1.BackupList); ok {
+								return assert.AnError
+							}
+							return client.List(ctx, list, opts...)
 						},
 					})
 				},
@@ -469,6 +473,14 @@ func Test_defaultReconciler_ensureBackupIsCanceledAfterTimeWindowExpired(t *test
 				},
 			},
 			wantErr: assert.NoError,
+			wantDeleteRequests: []velerov1.DeleteBackupRequest{
+				{
+					Name:            "not-started",
+					Namespace:       testNamespace,
+					ResourceVersion: "1",
+					Spec:            velerov1.DeleteBackupRequestSpec{BackupName: "not-started"},
+				},
+			},
 		},
 	}
 	for _, tt := range tests {
@@ -510,6 +522,15 @@ func Test_defaultReconciler_ensureBackupIsCanceledAfterTimeWindowExpired(t *test
 			assert.Equal(t, tt.wantBackupStatus.V2Dogus, actualBackup.Status.V2Dogus)
 			assert.Equal(t, tt.wantBackupStatus.GlobalConfig, actualBackup.Status.GlobalConfig)
 			assert.Equal(t, tt.wantBackupStatus.Components, actualBackup.Status.Components)
+
+			actualDeleteRequests := &velerov1.DeleteBackupRequestList{}
+			err = fakeClient.List(t.Context(), actualDeleteRequests)
+			assert.NoError(t, err)
+			assert.ElementsMatch(t, tt.wantDeleteRequests, actualDeleteRequests.Items)
 		})
 	}
+}
+
+func Test_defaultReconciler_ensureCanceledProviderBackupStatus(t *testing.T) {
+	// TODO: implement
 }
