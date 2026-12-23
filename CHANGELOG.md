@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.6.0] - 2026-12-23
+### Changed
+- [#236] Allow `k8s-velero` versions up to 12.x as dependency
+
 ## [v3.5.3] - 2026-12-22
 ### Security
 - [#227] Update kubectl to 1.37.4 to fix CVE-2026-111943
